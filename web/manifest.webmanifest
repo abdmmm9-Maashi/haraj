@@ -1,0 +1,9 @@
+{
+  "name": "حراج — مزادات أونلاين", "short_name": "حراج", "description": "مزادات مباشرة للجديد والمستعمل داخل مدينتك",
+  "lang": "ar", "dir": "rtl", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#FBF7EC", "theme_color": "#14532D",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
