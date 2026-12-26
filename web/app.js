@@ -67,7 +67,7 @@ function logout() { localStorage.removeItem('token'); token = ''; me = null; sse
 // ---- الشروط والعقد ----
 let platformName = 'Used';
 const logoHead = (name) => `<div style="text-align:center;margin-bottom:8px"><img src="/icons/logo.png" style="width:170px;max-width:60%;height:auto" alt=""><div style="font-weight:800;font-size:20px;margin-top:2px">${esc(name)}</div></div>`;
-const stampHtml = (c) => { const t = new Date(c.signed_at + 3 * 3600e3).toISOString(); return `<div class="cstamp"><b>${esc(c.company)}</b><span>عقد رقم ${esc(c.no)}</span><span>${t.slice(0, 10)}</span><span>${t.slice(11, 16)}</span></div>`; };
+const stampHtml = (c) => { const t = new Date(c.signed_at + 3 * 3600e3).toISOString(); return `<div class="cstamp"><b>${esc(c.company)}</b><span>عقد رقم</span><span dir="ltr" style="white-space:nowrap;font-weight:800">${esc(c.no)}</span><span dir="ltr">${t.slice(0, 10)}</span><span dir="ltr">${t.slice(11, 16)}</span></div>`; };
 const termsHtml = (secs) => secs.map((x) => `<h4 style="margin:12px 0 4px">${esc(x.title)}</h4>${x.items.map((i) => `<p style="margin:4px 0">• ${esc(i)}</p>`).join('')}`).join('');
 // صندوق قراءة: لا يُفعَّل مربع الموافقة إلا بعد الوصول لنهاية النص
 function bindReader(root, onRead) {
@@ -81,7 +81,7 @@ const readerBox = (inner, label) => `<div class="rd" style="max-height:46vh;over
 async function showContract(id) {
   const c = await api('GET', `/contracts/${id}`);
   const m = modal(`<div class="contract">${logoHead(c.company)}<h3 style="text-align:center;margin:4px 0 10px">عقد رقم ${esc(c.no)}</h3><div style="white-space:pre-wrap;line-height:1.8;font-size:14px">${esc(c.text)}</div>
-    <div style="display:flex;justify-content:flex-start;margin:14px 0">${stampHtml(c)}</div><div class="mut" style="font-size:11px;direction:ltr;text-align:left">SHA-256: ${esc(c.text_hash)}</div>
+    <div style="display:flex;justify-content:flex-start;margin:18px 12px 46px">${stampHtml(c)}</div><div class="mut" style="font-size:10px;direction:ltr;text-align:left;word-break:break-all;overflow-wrap:anywhere;padding:0 6px;line-height:1.5">SHA-256: ${esc(c.text_hash)}</div>
     ${c.status !== 'active' ? `<div class="err" style="margin-top:8px">حالة العقد: ${{ suspended: 'موقوف', deleted: 'محذوف' }[c.status]}</div>` : ''}
     ${c.events.length ? `<div style="margin-top:10px;font-size:13px"><b>سجل التعديلات</b>${c.events.map((e) => `<div class="mut">• ${{ edit: 'تعديل', suspend: 'إيقاف', activate: 'تفعيل', delete: 'حذف' }[e.action] || e.action} · ${when(e.created_at)} — ${esc(e.detail)}</div>`).join('')}</div>` : ''}</div>
     <div class="row noprint" style="margin-top:10px"><button class="btn sm" id="pr">🖨️ طباعة / حفظ PDF</button><button class="btn sm line" id="cl2">إغلاق</button></div>`);
@@ -383,6 +383,7 @@ async function startPay(amount, pc) {
     apple_pay: { country: 'SA', label: 'Used', validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate' },
   });
 }
+const TXL = { topup: 'شحن', voucher: 'شحن ببطاقة', entry_fee: 'رسوم دخول مزاد', package: 'اشتراك خدمة المزاد', bid_deposit: 'عربون مزايدة', bid_refund: 'استرداد عربون', forfeit_comp: 'تعويض' };
 async function wallet() {
   const d = await api('GET', '/wallet'); let photo = null;
   const pc = await api('GET', '/pay/config');
@@ -398,12 +399,12 @@ async function wallet() {
       <input id="pa" type="number" inputmode="numeric" placeholder="أو اكتب المبلغ (من ${pc.min} إلى ${pc.max})"><button class="btn gold block" id="payb">ادفع الآن</button></div>` : ''}
     <div class="card"><h3>🎟️ بطاقة شحن</h3><div class="mut">لديك بطاقة شحن (10 / 30 / 50 / 100 / 500 ر.س)؟ اكتب رقمها ورمز الأمان ليُضاف رصيدها فوراً.</div>
       <label>رقم البطاقة (12 رقماً)</label><input id="vs" inputmode="numeric" placeholder="0000-0000-0000" dir="ltr" style="text-align:center;letter-spacing:1px" autocomplete="off">
-      <label>رمز الأمان (8 أرقام)</label><input id="vp" inputmode="numeric" placeholder="00000000" dir="ltr" style="text-align:center;letter-spacing:2px" autocomplete="off"><div class="mut">صلاحية البطاقة سنة من تفعيلها، وتُشحن مرة واحدة بكامل قيمتها.</div><button class="btn gold block" id="rd">اشحن بالبطاقة</button></div>
+      <label>رمز الأمان (8 أرقام)</label><input id="vp" inputmode="numeric" placeholder="00000000" dir="ltr" style="text-align:center;letter-spacing:2px" autocomplete="off"><div class="mut">تُفعَّل البطاقة تلقائياً عند شحنها وتُضاف قيمتها كاملة لمحفظتك مرة واحدة.</div><button class="btn gold block" id="rd">اشحن بالبطاقة</button></div>
     <div class="card"><h3>${pc.mode !== 'manual' ? 'أو' : ''} شحن بالتحويل البنكي أو STC Pay</h3>
     <div class="row" style="margin:6px 0">${(pc.quick_amounts || [10, 30, 50, 100, 500]).map((x) => `<button class="btn line sm" data-qb="${x}">${x}</button>`).join('')}</div>${cfg.stcpay_info ? `<div class="kv" style="display:block"><b>STC Pay:</b><pre class="mut" style="white-space:pre-wrap;font-family:inherit;margin:2px 0">${esc(cfg.stcpay_info)}</pre></div>` : ''}<pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(cfg.bank_info || 'حوّل المبلغ لحساب المنصة ثم أرسل بيانات الحوالة')}</pre>
     <label>المبلغ</label><input id="am" type="number" inputmode="numeric"><label>رقم الحوالة / العملية</label><input id="rf"><div class="photos" id="pp"></div><button class="btn block" id="tp" style="margin-top:10px">إرسال طلب الشحن</button></div>
     ${d.topups.length ? `<div class="card"><h3>طلبات الشحن</h3>${d.topups.map((t) => `<div class="kv"><span>${money(t.amount)} · ${day(t.created_at)}</span><b>${{ pending: 'قيد المراجعة', approved: 'تم', rejected: 'مرفوض: ' + esc(t.reject_reason) }[t.status]}</b></div>`).join('')}</div>` : ''}
-    ${d.txs.length ? `<div class="card"><h3>الحركات</h3>${d.txs.map((t) => `<div class="kv"><span>${{ topup: 'شحن', voucher: 'بطاقة شحن', entry_fee: 'رسوم دخول مزاد', package: 'اشتراك خدمة المزاد', bid_deposit: 'عربون مزايدة', bid_refund: 'استرداد عربون' }[t.kind] || t.kind} · ${day(t.created_at)}</span><b style="color:${t.amount > 0 ? 'var(--ok)' : 'var(--red)'}">${t.amount > 0 ? '+' : ''}${t.amount}</b></div>`).join('')}</div>` : ''}`;
+    ${d.txs.length ? `<div class="card"><h3>الحركات</h3>${d.txs.map((t) => `<div class="kv"><span>${TXL[t.kind] || t.kind}${t.kind === 'voucher' && t.ref ? `<div dir="ltr" style="text-align:right;font-size:12px;color:var(--mut)">${esc(t.ref.replace('بطاقة شحن ', ''))}</div>` : ''}<div class="mut" style="font-size:12px">${when(t.created_at)}</div></span><b style="color:${t.amount > 0 ? 'var(--ok)' : 'var(--red)'}">${t.amount > 0 ? '+' : ''}${t.amount}</b></div>`).join('')}</div>` : ''}`;
   const paintPh = () => { $('#pp').innerHTML = photo ? `<img data-priv="${photo}" style="width:76px;height:76px;border-radius:12px;object-fit:cover" alt="">` : '<div class="pp add" id="adp">📷</div>'; hydrate($('#pp')); $('#adp') && ($('#adp').onclick = () => run(async () => { photo = await pickImage('private'); paintPh(); })); };
   paintPh();
   $('#wsub').onclick = () => run(async () => { await api('POST', '/package/buy'); me = await api('GET', '/me'); toast('تم الاشتراك ✔'); wallet(); }, $('#wsub'));
@@ -562,7 +563,7 @@ async function sReport(p = 'day') {
 }
 async function sSettings() {
   const d = await api('GET', '/admin/settings'); const s = d.settings;
-  const F = [['package_fee', 'اشتراك خدمة المزاد (ر.س) — غير مستردّ'], ['package_days', 'مدة الاشتراك (أيام)'], ['bid_deposit', 'عربون كل مزايدة (ر.س) — يعود للخاسر ويُخصم من سعر الفائز'], ['default_suspend_days', 'إيقاف من فاز ولم يدفع عن المزايدة (أيام) — وعربونه يُصادَر'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['show_full_names', 'إظهار الأسماء الكاملة للمزايدين (1=نعم، 0=حرف واحد)'], ['reveal_at_close', 'إظهار بيانات المشتري/البائع بعد إغلاق المزاد (1=نعم، 0=بعد الدفع فقط)'], ['pay_stcpay', 'تفعيل STC Pay في الدفع الإلكتروني (1=نعم — بعد تفعيله في مُيسر)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
+  const F = [['package_fee', 'اشتراك خدمة المزاد (ر.س) — غير مستردّ'], ['package_days', 'مدة الاشتراك (أيام)'], ['bid_deposit', 'عربون كل مزايدة (ر.س) — يعود للخاسر ويُخصم من سعر الفائز'], ['default_suspend_days', 'إيقاف من فاز ولم يدفع عن المزايدة (أيام) — وعربونه يُصادَر'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['show_full_names', 'إظهار الأسماء الكاملة للمزايدين (1=نعم، 0=حرف واحد)'], ['reveal_at_close', 'إظهار بيانات المشتري/البائع بعد إغلاق المزاد (1=نعم، 0=بعد الدفع فقط)'], ['pay_stcpay', 'تفعيل STC Pay في الدفع الإلكتروني (1=نعم — بعد تفعيله في مُيسر)'], ['voucher_auto_activate', 'تفعيل بطاقة الشحن تلقائياً لحظة شحنها (1=نعم، 0=تحتاج تفعيلاً يدوياً قبل البيع)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
   view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2><div class="card"><h3>💼 العمولة والضريبة</h3>
     <label>عمولة المنصة على البيع</label><select data-k="commission_on"><option value="1" ${s.commission_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.commission_on ? '' : 'selected'}>مغلقة (بلا عمولة)</option></select>
     <label>نسبة العمولة (%)</label><input data-k="commission_pct" type="number" step="any" min="0" max="50" value="${s.commission_pct}">
@@ -573,7 +574,7 @@ async function sSettings() {
     <label>بيانات STC Pay للتحويل (رقم الجوال واسم المستلم)</label><textarea data-k="stcpay_info" rows="2">${esc(s.stcpay_info)}</textarea>
     <label>اسم المنشأة في الفاتورة</label><input data-k="invoice_name" value="${esc(s.invoice_name)}"><label>الرقم الضريبي</label><input data-k="invoice_vat_no" value="${esc(s.invoice_vat_no)}"><label>العنوان</label><input data-k="invoice_address" value="${esc(s.invoice_address)}">
     <button class="btn block" id="sv">حفظ الإعدادات</button></div>
-    <div class="card"><h3>نطاق كل مدينة (كم)</h3><div class="mut">المزاد يراه سكان المدينة داخل هذا النطاق فقط.</div>${d.zones.map((z) => `<div class="row" style="margin-top:6px"><span>${esc(z.name)}</span><input data-z="${z.id}" type="number" value="${z.radius_km}" style="margin:0"></div>`).join('')}<button class="btn block" id="sz" style="margin-top:10px">حفظ النطاقات</button></div>`;
+    <div class="card"><h3>نطاق كل مدينة (كم)</h3><div class="mut">المزاد يراه سكان المدينة داخل هذا النطاق فقط. (${d.zones.length} نطاق)</div><div style="max-height:55vh;overflow:auto">${d.zones.map((z) => `<div class="row" style="margin-top:6px"><label style="display:flex;gap:6px;align-items:center;flex:1"><input type="checkbox" data-za="${z.id}" ${z.active ? 'checked' : ''} style="width:auto;margin:0"> ${esc(z.name)}</label><input data-z="${z.id}" type="number" value="${z.radius_km}" style="margin:0;width:110px"></div>`).join('')}</div><div class="mut" style="margin-top:6px">علامة ✓ = النطاق مفعّل. أزلها لإيقافه.</div><button class="btn block" id="sz" style="margin-top:10px">حفظ النطاقات</button><button class="btn line block" id="zadd" style="margin-top:8px">➕ إضافة نطاق جديد</button><button class="btn gold block" id="zall" style="margin-top:8px">🇸🇦 تفعيل كل مدن المملكة</button></div>`;
   const bots = await api('GET', '/admin/bots');
   view.insertAdjacentHTML('beforeend', `<div class="card"><h3>🤖 بوتات المزايدة التجريبية</h3><div class="mut">عند تشغيلها تزايد حسابات تجريبية على أي مزاد تفتحه، وتفوز وتدفع وتستلم تلقائياً لتجرّب كل المراحل. <b>أوقفها واحذفها قبل الإطلاق الحقيقي.</b></div>
     <div class="kv"><span>الحالة</span><b>${bots.enabled ? '🟢 تعمل' : '⚪ متوقفة'}</b></div><div class="kv"><span>الحسابات المنشأة حالياً</span><b>${bots.count}</b></div><label>عدد البوتات لكل مدينة (1–50)</label><input id="botN" type="number" min="1" max="50" value="${bots.target}">
@@ -582,7 +583,18 @@ async function sSettings() {
   $('#botT').onclick = () => run(async () => { await api('POST', '/admin/bots', { enabled: !bots.enabled }); sSettings(); }, $('#botT'));
   $('#botD').onclick = () => { if (confirm('سيُوقَف البوتات وتُحذف حساباتها ومزايداتها وطلباتها. متأكد؟')) run(async () => { await api('POST', '/admin/bots/delete'); toast('حُذفت البوتات'); sSettings(); }); };
   $('#sv').onclick = () => run(async () => { const b = {}; document.querySelectorAll('[data-k]').forEach((i) => (b[i.dataset.k] = i.tagName === 'TEXTAREA' || ['bank_info', 'invoice_name', 'invoice_vat_no', 'invoice_address'].includes(i.dataset.k) ? i.value : Number(i.value))); await api('POST', '/admin/settings', b); cfg = await api('GET', '/config'); toast('حُفظت الإعدادات'); }, $('#sv'));
-  $('#sz').onclick = () => run(async () => { for (const i of document.querySelectorAll('[data-z]')) await api('POST', `/admin/zones/${i.dataset.z}`, { radius_km: Number(i.value) }); toast('حُفظت النطاقات'); }, $('#sz'));
+  $('#zall').onclick = () => { if (confirm('سيُضاف ويُفعَّل كل مدن ومحافظات المملكة الرئيسية (نحو 90 مدينة)، ولا تتغير نطاقات المدن الموجودة. متابعة؟')) run(async () => { const r = await api('POST', '/admin/zones/saudi'); toast(`أُضيفت ${r.added} وفُعّلت ${r.activated} — الإجمالي ${r.total}`); sSettings(); }, $('#zall')); };
+  $('#zadd').onclick = () => {
+    const m = modal(`<h3>إضافة نطاق جديد</h3><label>اسم المدينة / النطاق</label><input id="zn" placeholder="مثال: نجران">
+      <label>نصف قطر النطاق (كم)</label><input id="zr" type="number" inputmode="numeric" value="30">
+      <button class="btn line block" id="zloc">📍 استخدم موقعي الحالي كمركز</button>
+      <label>خط العرض</label><input id="zla" inputmode="decimal" dir="ltr" placeholder="17.4933"><label>خط الطول</label><input id="zlo" inputmode="decimal" dir="ltr" placeholder="44.1277">
+      <div class="mut">تقدر تنسخ الإحداثيات من خرائط Google: اضغط مطولاً على مركز المدينة ثم انسخ الرقمين.</div>
+      <button class="btn block" id="zs" style="margin-top:10px">حفظ النطاق</button><div class="err" id="e"></div>`);
+    $('#zloc', m).onclick = () => navigator.geolocation.getCurrentPosition((p) => { $('#zla', m).value = p.coords.latitude.toFixed(5); $('#zlo', m).value = p.coords.longitude.toFixed(5); toast('تم أخذ موقعك'); }, () => toast('تعذّر تحديد موقعك، اكتب الإحداثيات يدوياً'), { enableHighAccuracy: true, timeout: 10000 });
+    $('#zs', m).onclick = () => run(async () => { await api('POST', '/admin/zones', { name: $('#zn', m).value, radius_km: Number($('#zr', m).value), lat: Number($('#zla', m).value), lng: Number($('#zlo', m).value) }); m.remove(); toast('أُضيف النطاق ✔'); sSettings(); }, $('#zs', m));
+  };
+  $('#sz').onclick = () => run(async () => { for (const i of document.querySelectorAll('[data-z]')) await api('POST', `/admin/zones/${i.dataset.z}`, { radius_km: Number(i.value), active: document.querySelector(`[data-za="${i.dataset.z}"]`).checked }); toast('حُفظت النطاقات'); }, $('#sz'));
 }
 // ---- بطاقات الشحن: إصدار وتفعيل وبحث وتصدير PDF ----
 function pdfFromJpegs(pages) {
@@ -605,7 +617,7 @@ function pdfFromJpegs(pages) {
   push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
   return new Blob(parts, { type: 'application/pdf' });
 }
-const VST = { inactive: 'غير مفعّلة', active: 'مفعّلة', expired: 'منتهية', redeemed: 'مستخدمة', void: 'ملغاة' };
+const VST = { inactive: 'جاهزة للتفعيل', active: 'مفعّلة', expired: 'منتهية', redeemed: 'مستخدمة', void: 'ملغاة' };
 const isoDay = (t) => (t ? new Date(t + 3 * 3600e3).toISOString().slice(0, 10) : '—');
 async function cardsPdf(amount, cards, subtitle) {
   try { await document.fonts.load('700 40px Cairo'); await document.fonts.load('400 30px Cairo'); } catch { /* الخط الاحتياطي */ }
@@ -648,6 +660,7 @@ async function sCards() {
     <div class="row" style="margin-top:6px">${v.status === 'inactive' ? `<button class="btn sm" data-act="${v.id}">تفعيل (بدء السنة)</button>` : ''}${['inactive', 'active'].includes(v.status) ? `<button class="btn sm line" data-void="${v.id}">إلغاء البطاقة</button>` : ''}</div></div>`;
   view.innerHTML = `${back}<h2 style="margin:8px 0">🎟️ بطاقات شحن الرصيد</h2>
     <div class="card"><h3>🔎 بحث عن بطاقة</h3><input id="vq" inputmode="numeric" placeholder="رقم البطاقة (4 أرقام فأكثر)" dir="ltr" style="text-align:center"><button class="btn block" id="vsr">بحث</button><div id="vres"></div></div>
+    <div class="card"><h3>📒 سجل شحن عميل</h3><input id="wl" placeholder="جوال العميل أو اسمه (4 فأكثر)"><button class="btn block" id="wls">عرض السجل</button><div id="wlr"></div></div>
     <div class="card"><h3>إصدار بطاقات جديدة</h3><label>الفئة</label><select id="vam">${AM.map((x) => `<option value="${x}">${x} ر.س</option>`).join('')}</select><label>العدد (حتى 500)</label><input id="vqt" type="number" value="10" min="1" max="500">
       <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="vact" style="width:auto;margin:0"> فعّلها فور الإصدار (تبدأ صلاحية سنة الآن)</label>
       <button class="btn gold block" id="vgen">إصدار</button><div class="mut" style="margin-top:6px">تُصدَر غير مفعّلة افتراضياً، فلا تعمل إلا بعد تفعيلها عند البيع. صلاحية كل بطاقة سنة من تفعيلها، وتُشحن مرة واحدة بكامل قيمتها.</div><div id="vout"></div></div>
@@ -658,6 +671,10 @@ async function sCards() {
     root.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { const n = prompt('ملاحظة (اختياري: لمن بيعت)'); if (n !== null) run(async () => { await api('POST', '/finance/vouchers/activate', { id: b.dataset.act, note: n }); toast('تم التفعيل'); $('#vsr').click(); }, b); }));
     root.querySelectorAll('[data-void]').forEach((b) => (b.onclick = () => { if (confirm('إلغاء هذه البطاقة نهائياً؟')) run(async () => { await api('POST', `/finance/vouchers/${b.dataset.void}/void`); $('#vsr').click(); }, b); }));
   };
+  $('#wls').onclick = () => run(async () => {
+    const r = await api('GET', `/finance/wallet-log?q=${encodeURIComponent($('#wl').value)}`);
+    $('#wlr').innerHTML = r.items.length ? r.items.map((u) => `<div class="card" style="margin:8px 0"><b>${esc(u.name)}</b> <span class="mut">${esc(u.phone)} · رصيده ${money(u.wallet)}</span>${u.txs.map((t) => `<div class="kv" style="align-items:flex-start"><span>${TXL[t.kind] || t.kind}${t.ref ? `<div dir="ltr" style="text-align:right;font-size:12px" class="mut">${esc(t.ref)}</div>` : ''}<div class="mut" style="font-size:12px">${when(t.created_at)}</div></span><b style="color:${t.amount > 0 ? 'var(--ok)' : 'var(--red)'}">${t.amount > 0 ? '+' : ''}${t.amount}</b></div>`).join('') || '<div class="mut">لا عمليات</div>'}</div>`).join('') : '<div class="mut" style="margin-top:8px">لا يوجد عميل بهذا الاسم أو الجوال</div>';
+  }, $('#wls'));
   $('#vsr').onclick = () => run(async () => { const r = await api('GET', `/finance/vouchers/search?q=${encodeURIComponent($('#vq').value)}`); $('#vres').innerHTML = r.items.length ? r.items.map(vItem).join('') : '<div class="mut" style="margin-top:8px">لا توجد بطاقة بهذا الرقم</div>'; bindItems($('#vres')); }, $('#vsr'));
   $('#vgen').onclick = () => run(async () => {
     const g = await api('POST', '/finance/vouchers/generate', { amount: Number($('#vam').value), qty: Number($('#vqt').value), activate: $('#vact').checked });

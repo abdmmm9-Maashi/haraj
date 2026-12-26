@@ -293,7 +293,9 @@ test('بطاقات شحن الرصيد: رقم + رمز أمان، تفعيل و
   assert.equal(g.cards.length, 3); assert.match(g.cards[0].serial, /^\d{4}-\d{4}-\d{4}$/); assert.match(g.cards[0].pin, /^\d{8}$/);
   const [c0, c1, c2] = g.cards; const u = await login('+966511111140', 'شاحن'); const bal0 = (await ok('GET', '/api/wallet', null, u.token)).balance;
   // غير مفعّلة: لا تُشحن
+  await ok('POST', '/api/admin/settings', { voucher_auto_activate: 0 }, admin.token);
   const r0 = await call('POST', '/api/wallet/redeem', { serial: c0.serial, pin: c0.pin }, u.token); assert.equal(r0.http, 400); assert.match(r0.error, /غير مفعّلة/);
+  await ok('POST', '/api/admin/settings', { voucher_auto_activate: 1 }, admin.token);
   // البحث
   const sr = await ok('GET', `/api/finance/vouchers/search?q=${c0.serial.replace(/-/g, '').slice(-6)}`, null, finance.token);
   assert.equal(sr.items.length, 1); assert.equal(sr.items[0].status, 'inactive'); assert.equal(sr.items[0].amount, 50); assert.equal(sr.items[0].expires_at, null);
@@ -504,4 +506,49 @@ test('العمولة والضريبة: نسبة قابلة للإغلاق وال
   const inv = (await ok('GET', `/api/orders/${o3.id}`, null, s5.token)).invoices.find((i) => i.kind === 'sell');
   assert.equal((await ok('GET', `/api/invoices/${inv.id}`, null, s5.token)).vat, 0);
   await ok('POST', '/api/admin/settings', { vat_on: 1, commission_pct: 5 }, admin.token);
+});
+
+test('بطاقة الشحن تُفعَّل تلقائياً لحظة شحنها وتُستهلك', async () => {
+  const g = await ok('POST', '/api/finance/vouchers/generate', { amount: 30, qty: 1 }, finance.token); const c = g.cards[0];
+  const u = await login('+966511111195', 'شاحن2'); const b0 = (await ok('GET', '/api/wallet', null, u.token)).balance;
+  const r = await ok('POST', '/api/wallet/redeem', { serial: c.serial, pin: c.pin }, u.token);
+  assert.equal(r.balance, b0 + 30);
+  const f = (await ok('GET', `/api/finance/vouchers/search?q=${c.serial.replace(/-/g, '').slice(0, 8)}`, null, finance.token)).items[0];
+  assert.equal(f.status, 'redeemed'); assert.ok(f.activated_at && f.expires_at > f.activated_at + 360 * 86400e3, 'سُجّل تاريخ التفعيل وسنة الصلاحية');
+  assert.equal((await call('POST', '/api/wallet/redeem', { serial: c.serial, pin: c.pin }, u.token)).http, 400, 'مرة واحدة');
+});
+
+test('سجل عمليات الشحن: رقم البطاقة والوقت والمبلغ للعميل وللمالية', async () => {
+  const g = await ok('POST', '/api/finance/vouchers/generate', { amount: 50, qty: 1 }, finance.token); const c = g.cards[0];
+  const u = await login('+966511111196', 'سجل'); await ok('POST', '/api/wallet/redeem', { serial: c.serial, pin: c.pin }, u.token);
+  const tx = (await ok('GET', '/api/wallet', null, u.token)).txs.find((x) => x.kind === 'voucher');
+  assert.equal(tx.amount, 50); assert.ok(tx.ref.includes(c.serial)); assert.ok(tx.created_at > 0);
+  const log = (await ok('GET', '/api/finance/wallet-log?q=0511111196', null, finance.token)).items[0];
+  assert.equal(log.name, 'سجل'); assert.ok(log.txs.some((x) => x.ref.includes(c.serial) && x.amount === 50));
+  assert.equal((await call('GET', '/api/finance/wallet-log?q=0511111196', null, u.token)).http, 403);
+});
+
+test('إضافة نطاق جديد من لوحة التحكم', async () => {
+  assert.equal((await call('POST', '/api/admin/zones', { name: 'منطقة اختبار', lat: 22.5, lng: 52.5, radius_km: 40 }, support.token)).http, 403);
+  assert.equal((await call('POST', '/api/admin/zones', { name: 'منطقة اختبار', lat: 999, lng: 44.13 }, admin.token)).http, 400);
+  const z = await ok('POST', '/api/admin/zones', { name: 'منطقة اختبار', lat: 22.5, lng: 52.5, radius_km: 40 }, admin.token);
+  assert.equal((await call('POST', '/api/admin/zones', { name: 'منطقة اختبار', lat: 17.49, lng: 44.13 }, admin.token)).http, 400, 'اسم مكرر');
+  assert.ok((await ok('GET', '/api/config')).zones.some((x) => x.id === z.id && x.radius_km === 40));
+  const u = await login('+966511111197', 'نجراني');
+  assert.equal((await ok('POST', '/api/me/location', { lat: 22.51, lng: 52.51 }, u.token)).zone.name, 'منطقة اختبار');
+  await ok('POST', `/api/admin/zones/${z.id}`, { active: false }, admin.token);
+  assert.ok(!(await ok('GET', '/api/config')).zones.some((x) => x.id === z.id));
+});
+
+test('تفعيل كل مدن المملكة', async () => {
+  assert.equal((await call('POST', '/api/admin/zones/saudi', {}, support.token)).http, 403);
+  const before = (await ok('GET', '/api/config')).zones.length;
+  const r = await ok('POST', '/api/admin/zones/saudi', {}, admin.token);
+  assert.ok(r.added >= 70, `أُضيفت ${r.added}`); assert.equal((await ok('GET', '/api/config')).zones.length, before + r.added);
+  const again = await ok('POST', '/api/admin/zones/saudi', {}, admin.token); assert.equal(again.added, 0); assert.equal(again.activated, 0);
+  const names = (await ok('GET', '/api/config')).zones.map((z) => z.name);
+  for (const n of ['عرعر', 'الباحة', 'ينبع', 'الأحساء (الهفوف)', 'سكاكا']) assert.ok(names.includes(n), n);
+  assert.equal(new Set(names).size, names.length, 'بلا تكرار');
+  const u = await login('+966511111198', 'عراري');
+  assert.equal((await ok('POST', '/api/me/location', { lat: 30.98, lng: 41.03 }, u.token)).zone.name, 'عرعر');
 });

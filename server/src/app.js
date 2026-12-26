@@ -1,6 +1,7 @@
 import { generateVapid, sendPush as wpSend } from './webpush.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { SAUDI_CITIES } from './saudi-cities.js';
 import { TERMS_VERSION, termsSections, contractText, sha } from './contract.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,7 @@ const MIME = {
 const DEFAULTS = {
   package_fee: [30, 0, 50000], package_days: [30, 1, 365], bid_deposit: [20, 0, 5000], default_suspend_days: [3, 0, 365],
   min_minutes: [5, 1, 1440], max_minutes: [120, 1, 10080], default_minutes: [10, 1, 10080], min_increment: [5, 1, 100000],
-  pay_hours: [24, 1, 720], hold_days: [7, 0, 60], commission_on: [1, 0, 1], commission_pct: [0, 0, 50], vat_on: [1, 0, 1], vat_pct: [15, 0, 30], violations_ban: [3, 1, 50],
+  pay_hours: [24, 1, 720], hold_days: [7, 0, 60], voucher_auto_activate: [1, 0, 1], commission_on: [1, 0, 1], commission_pct: [0, 0, 50], vat_on: [1, 0, 1], vat_pct: [15, 0, 30], violations_ban: [3, 1, 50],
   bots_count: [10, 1, 50], show_full_names: [1, 0, 1], reveal_at_close: [1, 0, 1], pay_stcpay: [0, 0, 1],
 };
 const TEXT_SETTINGS = ['bank_info', 'stcpay_info', 'invoice_name', 'invoice_vat_no', 'invoice_address'];
@@ -347,7 +348,7 @@ export async function createApp(cfg) {
     return {
       balance: u.wallet,
       held: (await db.get("SELECT COALESCE(SUM(amount),0) AS v FROM deposits WHERE user_id=? AND status='held'", [user.id])).v,
-      txs: await db.all('SELECT amount,kind,ref,created_at FROM wallet_tx WHERE user_id=? ORDER BY created_at DESC LIMIT 40', [user.id]),
+      txs: await db.all('SELECT amount,kind,ref,created_at FROM wallet_tx WHERE user_id=? ORDER BY created_at DESC LIMIT 100', [user.id]),
       topups: await db.all('SELECT id,amount,ref,status,reject_reason,created_at FROM topups WHERE user_id=? ORDER BY created_at DESC LIMIT 20', [user.id]),
     };
   });
@@ -425,12 +426,18 @@ export async function createApp(cfg) {
     if (!redeemLimit(user.id) || !redeemIpLimit(ip)) throw new HttpError(429, 'محاولات كثيرة، حاول بعد قليل');
     const serial = digitsOnly(body.serial), pin = digitsOnly(body.pin);
     if (serial.length !== 12 || pin.length !== 8) throw new HttpError(400, 'رقم البطاقة 12 رقماً ورمز الأمان 8 أرقام');
+    const auto = (await S()).voucher_auto_activate;
     const v = await db.tx(async (t) => {
-      const row = await t.get('SELECT * FROM vouchers WHERE serial=?', [serial]);
+      let row = await t.get('SELECT * FROM vouchers WHERE serial=?', [serial]);
       if (!row || !U.safeEqual(row.pin_hash, vchHash(serial, pin))) throw new HttpError(400, 'بيانات البطاقة غير صحيحة');
       if (row.status === 'redeemed') throw new HttpError(400, 'هذه البطاقة استُخدمت مسبقاً');
       if (row.status === 'void') throw new HttpError(400, 'هذه البطاقة ملغاة');
-      if (row.status === 'inactive') throw new HttpError(400, 'هذه البطاقة غير مفعّلة بعد، تواصل مع البائع');
+      if (row.status === 'inactive') {
+        if (!auto) throw new HttpError(400, 'هذه البطاقة غير مفعّلة بعد، تواصل مع البائع');
+        // التفعيل التلقائي: تُفعَّل لحظة الشحن (تبدأ صلاحيتها الآن) ثم تُستهلك
+        await t.run("UPDATE vouchers SET status='active', activated_at=?, expires_at=? WHERE id=? AND status='inactive'", [now(), now() + 365 * 86400e3, row.id]);
+        row = await t.get('SELECT * FROM vouchers WHERE id=?', [row.id]);
+      }
       if (row.expires_at < now()) throw new HttpError(400, 'انتهت صلاحية هذه البطاقة');
       const r = await t.run("UPDATE vouchers SET status='redeemed', redeemed_by=?, redeemed_at=? WHERE id=? AND status='active'", [user.id, now(), row.id]);
       if (!r.changes) throw new HttpError(400, 'هذه البطاقة استُخدمت مسبقاً');
@@ -485,6 +492,14 @@ export async function createApp(cfg) {
     };
   });
   // البحث عن بطاقة برقمها (كامل أو جزء منه 4 أرقام فأكثر) وعرض حالتها وصلاحيتها
+  // سجل عمليات الشحن والمحفظة لعميل (بالجوال أو الاسم)
+  route('GET', '/api/finance/wallet-log', ['finance'], async ({ query }) => {
+    let q = String(query.q || '').trim(); if (q.length < 4) throw new HttpError(400, 'اكتب 4 أحرف أو أرقام على الأقل');
+    if (/^05\d+$/.test(q)) q = q.slice(1); // 05xxxxxxxx ← 5xxxxxxxx ليطابق +9665…
+    const users = await db.all('SELECT id,name,phone,wallet FROM users WHERE phone LIKE ? OR name LIKE ? ORDER BY created_at DESC LIMIT 3', [`%${q}%`, `%${q}%`]);
+    for (const u of users) u.txs = await db.all('SELECT amount,kind,ref,created_at FROM wallet_tx WHERE user_id=? ORDER BY created_at DESC LIMIT 100', [u.id]);
+    return { items: users };
+  });
   route('GET', '/api/finance/vouchers/search', ['finance'], async ({ query }) => {
     const q = digitsOnly(query.q);
     if (q.length < 4) throw new HttpError(400, 'اكتب 4 أرقام على الأقل من رقم البطاقة');
@@ -1172,6 +1187,27 @@ export async function createApp(cfg) {
     for (const k of Object.keys(DEFAULTS)) await setSetting(k, next[k]);
     for (const k of TEXT_SETTINGS) if (body[k] !== undefined) await setSetting(k, U.str(String(body[k]), 0, 500, k));
     return { settings: await S() };
+  });
+  // تفعيل مدن المملكة: يضيف الناقص ويفعّل الموقوف (ولا يغيّر نطاق المدن الموجودة)
+  route('POST', '/api/admin/zones/saudi', true, async ({ user }) => {
+    if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
+    let added = 0, activated = 0;
+    for (const [name, lat, lng, r] of SAUDI_CITIES) {
+      const ex = await db.get('SELECT id,active FROM zones WHERE name=?', [name]);
+      if (!ex) { await db.run('INSERT INTO zones (id,name,lat,lng,radius_km,active) VALUES (?,?,?,?,?,1)', ['z' + uid().slice(0, 8), name, lat, lng, r]); added++; }
+      else if (!ex.active) { await db.run('UPDATE zones SET active=1 WHERE id=?', [ex.id]); activated++; }
+    }
+    return { ok: true, added, activated, total: (await db.get('SELECT COUNT(*) AS n FROM zones WHERE active=1')).n };
+  });
+  route('POST', '/api/admin/zones', true, async ({ user, body }) => {
+    if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
+    const name = U.str(body.name, 2, 40, 'اسم المدينة/النطاق');
+    const lat = Number(body.lat), lng = Number(body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new HttpError(400, 'إحداثيات الموقع غير صحيحة');
+    if (await db.get('SELECT 1 AS x FROM zones WHERE name=?', [name])) throw new HttpError(400, 'يوجد نطاق بهذا الاسم');
+    const id = 'z' + uid().slice(0, 8);
+    await db.run('INSERT INTO zones (id,name,lat,lng,radius_km,active) VALUES (?,?,?,?,?,1)', [id, name, lat, lng, U.int(body.radius_km ?? 30, 1, 500, 'النطاق (كم)')]);
+    return { ok: true, id };
   });
   route('POST', '/api/admin/zones/:id', true, async ({ user, params, body }) => {
     if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
