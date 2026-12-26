@@ -10,7 +10,7 @@ async function boot(extra) {
     const r = await fetch(base + p, { method: m, redirect: 'manual', headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined });
     return { http: r.status, location: r.headers.get('location'), ...(await r.json().catch(() => ({}))) };
   };
-  const login = async (ph) => { await call('POST', '/api/auth/otp', { phone: ph }); return (await call('POST', '/api/auth/verify', { phone: ph, code: '123456', name: 'مستخدم' })).token; };
+  const login = async (ph) => { await call('POST', '/api/auth/otp', { phone: ph, accept_terms: true }); return (await call('POST', '/api/auth/verify', { phone: ph, code: '123456', name: 'مستخدم' })).token; };
   return { app, call, login };
 }
 

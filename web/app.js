@@ -1,4 +1,4 @@
-// حراج — واجهة الجوال (Vanilla JS، RTL). المسارات بالـhash.
+// Used — واجهة الجوال (Vanilla JS، RTL). المسارات بالـhash.
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('#view');
@@ -64,23 +64,90 @@ setInterval(() => {
 
 function logout() { localStorage.removeItem('token'); token = ''; me = null; sse?.close(); sse = null; location.hash = '#/'; render(); }
 
+// ---- الشروط والعقد ----
+let platformName = 'Used';
+const logoHead = (name) => `<div style="text-align:center;margin-bottom:8px"><img src="/icons/logo.png" style="width:170px;max-width:60%;height:auto" alt=""><div style="font-weight:800;font-size:20px;margin-top:2px">${esc(name)}</div></div>`;
+const stampHtml = (c) => { const t = new Date(c.signed_at + 3 * 3600e3).toISOString(); return `<div class="cstamp"><b>${esc(c.company)}</b><span>عقد رقم ${esc(c.no)}</span><span>${t.slice(0, 10)}</span><span>${t.slice(11, 16)}</span></div>`; };
+const termsHtml = (secs) => secs.map((x) => `<h4 style="margin:12px 0 4px">${esc(x.title)}</h4>${x.items.map((i) => `<p style="margin:4px 0">• ${esc(i)}</p>`).join('')}`).join('');
+// صندوق قراءة: لا يُفعَّل مربع الموافقة إلا بعد الوصول لنهاية النص
+function bindReader(root, onRead) {
+  const box = $('.rd', root), cb = $('.agree', root), hint = $('.rdh', root);
+  const check = () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 12) { cb.disabled = false; hint.textContent = '✔ تمت القراءة — ضع علامة الموافقة'; } };
+  box.addEventListener('scroll', check); setTimeout(check, 150);
+  cb.onchange = () => onRead(cb.checked);
+}
+const readerBox = (inner, label) => `<div class="rd" style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:10px;background:#fcfaf3;line-height:1.7;font-size:14px">${inner}</div>
+  <div class="mut rdh" style="margin:6px 0">اقرأ حتى النهاية لتفعيل الموافقة ⬇️</div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="agree" disabled style="width:auto;margin:0"> ${label}</label>`;
+async function showContract(id) {
+  const c = await api('GET', `/contracts/${id}`);
+  const m = modal(`<div class="contract">${logoHead(c.company)}<h3 style="text-align:center;margin:4px 0 10px">عقد رقم ${esc(c.no)}</h3><div style="white-space:pre-wrap;line-height:1.8;font-size:14px">${esc(c.text)}</div>
+    <div style="display:flex;justify-content:flex-start;margin:14px 0">${stampHtml(c)}</div><div class="mut" style="font-size:11px;direction:ltr;text-align:left">SHA-256: ${esc(c.text_hash)}</div>
+    ${c.status !== 'active' ? `<div class="err" style="margin-top:8px">حالة العقد: ${{ suspended: 'موقوف', deleted: 'محذوف' }[c.status]}</div>` : ''}
+    ${c.events.length ? `<div style="margin-top:10px;font-size:13px"><b>سجل التعديلات</b>${c.events.map((e) => `<div class="mut">• ${{ edit: 'تعديل', suspend: 'إيقاف', activate: 'تفعيل', delete: 'حذف' }[e.action] || e.action} · ${when(e.created_at)} — ${esc(e.detail)}</div>`).join('')}</div>` : ''}</div>
+    <div class="row noprint" style="margin-top:10px"><button class="btn sm" id="pr">🖨️ طباعة / حفظ PDF</button><button class="btn sm line" id="cl2">إغلاق</button></div>`);
+  $('#pr', m).onclick = () => window.print(); $('#cl2', m).onclick = () => m.remove();
+}
+async function verifyWizard(kind) {
+  const label = kind === 'seller' ? 'البائع' : 'المزايد'; let photo = null, pv = null;
+  const m = modal('<div id="wz"></div>'), W = $('#wz', m);
+  const step1 = () => {
+    W.innerHTML = `<h3>توثيق حساب ${label}</h3><p class="mut">بياناتك: ${esc(me.name)} — ${esc(me.phone)}</p><label>رقم الهوية الوطنية / الإقامة</label><input id="wid" inputmode="numeric" maxlength="10" dir="ltr">
+      <label>صورة الهوية</label><div id="wph"></div><button class="btn block" id="n1" style="margin-top:10px">التالي: عرض العقد</button><div class="err" id="e"></div>`;
+    const paint = () => { $('#wph').innerHTML = photo ? `<img data-priv="${photo}" style="width:76px;height:76px;border-radius:12px;object-fit:cover" alt="">` : '<div class="pp add" id="wpa">📷</div>'; hydrate($('#wph')); $('#wpa') && ($('#wpa').onclick = () => run(async () => { photo = await pickImage('private'); paint(); })); };
+    paint();
+    $('#n1').onclick = () => run(async () => {
+      if (!photo) throw new Error('أرفق صورة الهوية');
+      pv = await api('POST', '/contract/preview', { kind, id_number: $('#wid').value }); idn = $('#wid').value; step2();
+    }, $('#n1'));
+  };
+  let idn = '';
+  const step2 = () => {
+    W.innerHTML = `<h3 style="text-align:center">عقد الاستخدام</h3>${readerBox(`${logoHead(platformName)}<div style="white-space:pre-wrap">${esc(pv.text)}</div>`, 'قرأت العقد وفهمته وأوافق على جميع بنوده المالية وشروطه')}
+      <button class="btn gold block" id="n2" style="margin-top:10px" disabled>إرسال رمز التوقيع إلى جوالي</button><div class="err" id="e"></div>`;
+    bindReader(W, (v) => { $('#n2').disabled = !v; });
+    $('#n2').onclick = () => run(async () => { const r = await api('POST', '/contract/otp'); step3(r.dev_code); }, $('#n2'));
+  };
+  const step3 = (dev) => {
+    W.innerHTML = `<h3>توقيع العقد</h3><p class="mut">أرسلنا رمز التوقيع إلى ${esc(me.phone)}. إدخاله يُعد توقيعاً إلكترونياً على العقد.</p>${dev ? `<p class="mut">رمز التجربة: <b>${dev}</b></p>` : ''}
+      <input id="wc" inputmode="numeric" maxlength="6" placeholder="------" style="text-align:center;letter-spacing:4px"><button class="btn block" id="n3" style="margin-top:8px">توقيع وإرسال للتوثيق</button><div class="err" id="e"></div>`;
+    $('#n3').onclick = () => run(async () => {
+      await api('POST', '/verifications', { kind, id_number: idn, id_photo: photo, agree: true, contract_hash: pv.hash, code: $('#wc').value });
+      m.remove(); toast('وُقّع العقد وأُرسل طلبك للتوثيق ✔'); profile();
+    }, $('#n3'));
+  };
+  step1();
+}
+
 // ---- الدخول ----
 function loginView() {
   $('#nav').innerHTML = ''; $('#bell').hidden = true;
   view.innerHTML = `
-    <div class="hero"><h1>حراج 🔨<br>اعرض ما لا تحتاجه بمزاد مباشر</h1><p>جديد ومستعمل داخل مدينتك. زايد، اربح، واستلم بحماية المنصة.</p></div>
+    <div style="text-align:center;background:#fff;border-radius:var(--r);padding:10px 0 4px;margin-bottom:10px"><img src="/icons/logo.png" alt="Used" style="width:220px;max-width:70%;height:auto"></div>
+    <div class="hero"><h1>Used<br>اعرض ما لا تحتاجه بمزاد مباشر</h1><p>جديد ومستعمل داخل مدينتك. زايد، اربح، واستلم بحماية المنصة.</p></div>
     <div class="card" id="lf"><label>رقم الجوال</label><input id="ph" type="tel" inputmode="numeric" placeholder="05xxxxxxxx" autocomplete="tel">
       <button class="btn block" id="go">إرسال رمز التحقق</button><div class="err" id="e"></div></div>
-    <p class="mut" style="text-align:center">بالدخول توافق على <a href="/terms.html" style="color:var(--g)">الشروط</a> و<a href="/privacy.html" style="color:var(--g)">الخصوصية</a></p>`;
-  $('#go').onclick = () => run(async () => {
-    const phone = $('#ph').value;
-    const r = await api('POST', '/auth/otp', { phone });
-    $('#lf').innerHTML = `<label>رمز التحقق المرسل لجوالك</label><input id="cd" inputmode="numeric" maxlength="6" placeholder="------">${r.new_user ? '<label>اسمك</label><input id="nm" placeholder="الاسم الكامل">' : ''}${r.dev_code ? `<p class="mut">رمز التجربة: <b>${r.dev_code}</b></p>` : ''}<button class="btn block" id="ok">دخول</button><div class="err" id="e"></div>`;
+    <p class="mut" style="text-align:center">التسجيل الجديد يتطلب قراءة <a href="#" id="tl" style="color:var(--g)">الشروط</a> والموافقة عليها · <a href="/privacy.html" style="color:var(--g)">الخصوصية</a></p>`;
+  const codeStep = (phone, r) => {
+    $('#lf').innerHTML = `<label>رمز التحقق المرسل لجوالك</label><input id="cd" inputmode="numeric" maxlength="6" placeholder="------">${r.new_user ? '<label>اسمك الكامل (كما في الهوية)</label><input id="nm" placeholder="الاسم الكامل">' : ''}${r.dev_code ? `<p class="mut">رمز التجربة: <b>${r.dev_code}</b></p>` : ''}<button class="btn block" id="ok">دخول</button><div class="err" id="e"></div>`;
     $('#ok').onclick = () => run(async () => {
       const v = await api('POST', '/auth/verify', { phone, code: $('#cd').value, name: $('#nm')?.value });
       token = v.token; localStorage.token = token; me = v.user; location.hash = '#/'; await boot(); render();
     }, $('#ok'));
+  };
+  const termsStep = async (phone) => {
+    const t = await api('GET', '/terms'); platformName = t.company;
+    $('#lf').innerHTML = `${logoHead(t.company)}<h3 style="text-align:center">شروط استخدام المنصة</h3>${readerBox(termsHtml(t.sections), 'قرأت الشروط وأوافق عليها (الاشتراك والمزايدة والعربون وغيرها)')}
+      <button class="btn block" id="tok" style="margin-top:10px" disabled>موافق ومتابعة</button><div class="err" id="e"></div>`;
+    bindReader($('#lf'), (v) => { $('#tok').disabled = !v; });
+    $('#tok').onclick = () => run(async () => { const r = await api('POST', '/auth/otp', { phone, accept_terms: true }); codeStep(phone, r); }, $('#tok'));
+  };
+  $('#go').onclick = () => run(async () => {
+    const phone = $('#ph').value;
+    const r = await api('POST', '/auth/otp', { phone });
+    if (r.need_terms) return termsStep(phone);
+    codeStep(phone, r);
   }, $('#go'));
+  $('#tl').onclick = (e) => { e.preventDefault(); run(async () => { const t = await api('GET', '/terms'); const m = modal(`${logoHead(t.company)}${termsHtml(t.sections)}<button class="btn block" id="x" style="margin-top:10px">إغلاق</button>`); $('#x', m).onclick = () => m.remove(); }); };
 }
 
 // ---- بطاقة مزاد ----
@@ -122,7 +189,7 @@ async function auctionPage(id) {
     <div class="row" style="margin-bottom:6px"><h2 style="flex:3">${esc(a.title)}</h2></div>
     <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
     <p style="white-space:pre-wrap">${esc(a.description)}</p>
-    <div class="kv"><span>البائع</span><b>${esc(a.seller_name)}</b></div>
+    <div class="kv"><span>البائع</span><b>${esc(a.seller_name)}</b></div><div class="kv"><span>تقييم البائع</span><span>${ratingLine(a.seller_rating)}</span></div>
     <div class="kv"><span>الشحن</span><b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b></div>
     <div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div></div>
     <div class="card" id="live"></div><div class="card" id="act"></div><div class="card"><h3 style="margin-bottom:6px">المزايدات</h3><div id="bids"></div></div>
@@ -131,20 +198,22 @@ async function auctionPage(id) {
     const open = a.is_open;
     $('#live').innerHTML = `<div class="row"><div><div class="mut">${a.bids_count ? 'السعر الحالي' : 'يبدأ من'}</div><div class="big">${money(a.price)}</div></div>
       <div style="text-align:left">${open ? `<span class="live" style="position:static;display:inline-flex;margin-bottom:6px"><i class="lamp"></i>مفتوح الآن</span><br><span class="timer" data-end="${a.end_at}"></span>` : `<span class="pill ${a.status === 'sold' ? 'r' : ''}">${a.status === 'sold' ? 'تم البيع' : a.status === 'no_sale' ? 'انتهى بلا مزايدات' : 'مغلق'}</span>`}</div></div>`;
-    $('#bids').innerHTML = a.bids.length ? a.bids.map((b) => `<div class="bidrow ${b.rank === 1 ? 'top' : ''} ${b.mine ? 'me' : ''}"><span>${b.rank === 1 ? '🏆 ' : ''}${esc(b.label)}</span><span>${money(b.amount)}</span></div>`).join('') : '<div class="mut">لا توجد مزايدات بعد</div>';
-    const s2 = [a.is_open, a.entered, a.bids_left, a.next_min, a.is_top, a.status].join('|');
+    $('#bids').innerHTML = a.bids.length ? a.bids.map((b) => `<div class="bidrow ${b.rank === 1 ? 'lead' : ''} ${b.mine ? 'me' : ''}"><span>${b.rank === 1 ? '🏆 ' : ''}${esc(b.label)} <small class="mut">${new Date(b.at).toLocaleTimeString('ar-SA', { timeStyle: 'medium', timeZone: 'Asia/Riyadh' })}</small></span><b>${money(b.amount)}</b></div>`).join('') : '<div class="mut">لا توجد مزايدات بعد</div>';
+    const s2 = [a.is_open, a.entered, a.my_deposit, a.wallet, a.has_package, a.next_min, a.is_top, a.status, a.can_close, a.bids_count, a.contact ? a.contact.phone : ''].join('|');
     if (s2 === sig) return; sig = s2;
     let h = '';
-    if (a.is_seller) h = `<div class="mut">هذا مزادك. ${a.is_open && !a.bids_count ? '<button class="btn red sm" id="cx">إلغاء المزاد</button>' : ''}</div>${a.order ? `<a class="btn block" href="#/o/${a.order.id}">متابعة الطلب</a>` : ''}`;
-    else if (a.is_winner) h = `<div style="text-align:center"><div style="font-size:42px">🎉</div><b>ثبت عليك المزاد بمبلغ ${money(a.final_price)}</b></div><a class="btn gold block" style="margin-top:10px" href="#/o/${a.order.id}">إتمام الدفع ومتابعة الطلب</a>`;
+    const cbox = a.contact ? `<div class="card" style="background:#f6f1de;margin:10px 0 0"><b>${a.contact.role === 'buyer' ? '👤 بيانات المشتري' : '🏪 بيانات البائع'}</b><div class="kv"><span>الاسم</span><b>${esc(a.contact.name)}</b></div><div class="kv"><span>الجوال</span><b><a href="tel:${esc(a.contact.phone)}" style="color:var(--g)">${esc(a.contact.phone)}</a></b></div></div>` : '';
+    if (a.is_seller) h = `<div class="mut">هذا مزادك.</div>${a.can_cancel ? '<button class="btn red sm" id="cx">إلغاء المزاد</button>' : ''}${a.can_close ? `<button class="btn gold block" id="cl" style="margin-top:8px">🔨 إغلاق المزاد وبيعه الآن بـ ${money(a.price)}</button><p class="mut" style="text-align:center">يُباع لأعلى مزايد حالياً ولا يمكن التراجع.</p>` : ''}${cbox}${a.order ? `<a class="btn block" style="margin-top:10px" href="#/o/${a.order.id}">متابعة الطلب</a>` : ''}`;
+    else if (a.is_winner) h = `<div style="text-align:center"><div style="font-size:42px">🎉</div><b>ثبت عليك المزاد بمبلغ ${money(a.final_price)}</b></div>${cbox}<a class="btn gold block" style="margin-top:10px" href="#/o/${a.order.id}">إتمام الدفع ومتابعة الطلب</a>`;
     else if (!a.is_open) h = '<div class="mut" style="text-align:center">انتهى هذا المزاد</div>';
-    else if (!a.entered) h = `<button class="btn gold block" id="enter">ادخل المزاد وزايد</button><p class="mut" style="text-align:center">${a.has_package ? 'دخولك مجاني بباقتك 🎟️' : `رسوم الدخول (عمولة صالة المزاد) ${money(a.entry_fee)} — تحق لك ${a.max_bids} مزايدات`}</p>`;
-    else if (a.is_top) h = `<div style="text-align:center"><b style="color:var(--g)">✅ مزايدتك هي الأعلى حالياً</b><div class="mut">المزايدات المتبقية: ${a.bids_left} من ${a.max_bids}</div></div>`;
-    else if (a.bids_left <= 0) h = '<div class="err" style="text-align:center">استنفدت مزايداتك في هذا المزاد</div>';
+    else if (me.bid_ban_until) h = `<div class="err" style="text-align:center">أنت موقوف عن دخول المزادات حتى ${day(me.bid_ban_until)} لأنك لم تدفع مزاداً فزت به. صودر عربونه.</div>`;
+    else if (!a.entered) h = `<button class="btn gold block" id="enter">${a.has_package ? 'ادخل المزاد وزايد' : `اشترك وادخل المزاد (${money(a.package_fee)})`}</button><p class="mut" style="text-align:center">${a.has_package ? 'اشتراكك فعّال 🎟️' : `اشتراك خدمة المزاد ${money(a.package_fee)} كل ${a.package_days} يوماً (غير مستردّ)`}.<br>وكل مزايدة يُحجز لها عربون ${money(a.bid_deposit)} من محفظتك.</p>`;
+    else if (a.is_top) h = `<div style="text-align:center"><b style="color:var(--g)">✅ مزايدتك هي الأعلى حالياً</b><div class="mut">عربونك في هذا المزاد: ${money(a.my_deposit)} — يُخصم من السلعة إن فزت</div></div>`;
     else h = `<label>مزايدتك (الحد الأدنى ${money(a.next_min)})</label><input id="amt" type="number" inputmode="numeric" value="${a.next_min}" min="${a.next_min}">
       <div class="row" style="margin-bottom:10px">${[0, 10, 50, 100].map((x) => `<button class="btn line sm" data-add="${x}">${x ? '+' + x : 'الأدنى'}</button>`).join('')}</div>
-      <button class="btn gold block" id="bid">زايد الآن</button><p class="mut" style="text-align:center">المزايدات المتبقية: ${a.bids_left} من ${a.max_bids}</p>`;
+      <button class="btn gold block" id="bid">زايد الآن</button><p class="mut" style="text-align:center">عربون كل مزايدة <b>${money(a.bid_deposit)}</b> يُحجز من محفظتك (رصيدك ${money(a.wallet)}). يعود إليك إن لم تفز، ويُخصم من سعر السلعة إن فزت.${a.my_deposit ? `<br>عربونك المحجوز هنا: ${money(a.my_deposit)}` : ''}</p>`;
     $('#act').innerHTML = h;
+    $('#cl') && ($('#cl').onclick = () => { if (confirm(`سيُغلق المزاد الآن ويُباع لأعلى مزايد بمبلغ ${money(a.price)}. هل أنت متأكد؟`)) run(async () => { await api('POST', `/auctions/${id}/close`); toast('أُغلق المزاد وتم البيع ✔'); a = await api('GET', `/auctions/${id}`); sig = ''; paint(); }, $('#cl')); });
     $('#cx') && ($('#cx').onclick = () => run(async () => { await api('POST', `/auctions/${id}/cancel`); location.hash = '#/my'; }));
     document.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { $('#amt').value = a.next_min + Number(b.dataset.add); }));
     $('#bid') && ($('#bid').onclick = () => run(async () => {
@@ -152,11 +221,11 @@ async function auctionPage(id) {
     }, $('#bid')));
     $('#enter') && ($('#enter').onclick = () => {
       const m = modal(`<h3>شروط الدخول</h3><p>الشحن في هذا المزاد <b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b>.</p>
-        <p class="mut">${a.has_package ? 'دخولك مجاني بباقتك.' : `سيُخصم ${money(a.entry_fee)} من محفظتك (غير مستردة).`} إن ثبت عليك المزاد فعليك الدفع خلال ${cfg.pay_hours} ساعة.</p>
+        <p class="mut">${a.has_package ? 'اشتراكك فعّال.' : `سيُخصم اشتراك خدمة المزاد ${money(a.package_fee)} من محفظتك لمدة ${a.package_days} يوماً (غير مستردّ)، ويتجدد تلقائياً ويمكنك إيقاف التجديد من حسابك.`}<br>مع كل مزايدة يُحجز عربون ${money(a.bid_deposit)}: يعود إليك إن لم تفز، ويُخصم من سعر السلعة إن فزت. إن ثبت عليك المزاد فعليك الدفع خلال ${cfg.pay_hours} ساعة.</p>
         <div class="row"><button class="btn" id="yes">موافق</button><button class="btn line" id="no">لا أوافق</button></div>`);
       $('#no', m).onclick = () => m.remove();
       $('#yes', m).onclick = () => run(async () => {
-        try { await api('POST', `/auctions/${id}/enter`, { accept_shipping: true }); m.remove(); a = await api('GET', `/auctions/${id}`); sig = ''; paint(); }
+        try { if (!a.has_package) await api('POST', '/package/buy'); await api('POST', `/auctions/${id}/enter`, { accept_shipping: true }); m.remove(); a = await api('GET', `/auctions/${id}`); sig = ''; paint(); }
         catch (e) { m.remove(); toast(e.message); if (/رصيد/.test(e.message)) setTimeout(() => (location.hash = '#/wallet'), 1200); if (/توثيق/.test(e.message)) setTimeout(() => (location.hash = '#/profile'), 1200); }
       }, $('#yes', m));
     });
@@ -206,12 +275,15 @@ async function mine(tab = 'orders') {
 }
 
 // ---- صفحة الطلب (مراحل السلعة) ----
+const starsTxt = (n) => { const k = Math.round(n || 0); return '★'.repeat(k) + '☆'.repeat(5 - k); };
+const ratingLine = (r) => (r && r.count ? `<span style="color:#C9A24B;letter-spacing:1px">${starsTxt(r.avg)}</span> <b>${r.avg}</b> <span class="mut">(${r.count} تقييم)</span>` : '<span class="mut">لا تقييمات بعد</span>');
+const starPick = (key, label) => `<div class="kv" style="align-items:center"><span>${label}</span><span class="sp" data-k="${key}" data-v="0" style="font-size:26px;letter-spacing:2px;cursor:pointer;color:#C9A24B;direction:ltr">${[1, 2, 3, 4, 5].map((i) => `<i data-s="${i}" style="font-style:normal">☆</i>`).join('')}</span></div>`;
 async function orderPage(id) {
   const o = await api('GET', `/orders/${id}`);
   const cur = { pending_payment: 1, payment_review: 1, paid: 2, shipped: 3, received: 4, released: 5 }[o.status] ?? 0;
   const steps = ['ثبت المزاد', 'الدفع', 'الشحن', 'الاستلام', 'تحويل المبلغ'];
   let act = '';
-  if (o.me === 'buyer' && o.status === 'pending_payment') act = `<div class="card"><h3>ادفع قيمة المزاد</h3><p>المبلغ: <b>${money(o.price)}</b> — المهلة حتى ${when(o.pay_due_at)}</p><pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(o.bank_info || 'بيانات التحويل ستظهر هنا')}</pre>
+  if (o.me === 'buyer' && o.status === 'pending_payment') act = `<div class="card"><h3>ادفع قيمة المزاد</h3><p>قيمة السلعة ${money(o.price)}${o.credit ? ` − عربونك ${money(o.credit)}` : ''}<br>المطلوب تحويله: <b>${money(o.due)}</b> — المهلة حتى ${when(o.pay_due_at)}</p><pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(o.bank_info || 'بيانات التحويل ستظهر هنا')}</pre>
     <label>رقم الحوالة</label><input id="ref"><div class="photos" id="pp"></div><button class="btn block" id="pay" style="margin-top:10px">تم الدفع — إرسال للمراجعة</button></div>`;
   else if (o.me === 'buyer' && o.status === 'payment_review') act = '<div class="card">⏳ بيانات حوالتك قيد المراجعة من المشرف المالي.</div>';
   else if (o.me === 'seller' && o.status === 'pending_payment') act = '<div class="card">⏳ بانتظار دفع المشتري.</div>';
@@ -222,17 +294,37 @@ async function orderPage(id) {
   else if (o.status === 'received') act = `<div class="card">📦 تم الاستلام. ${o.me === 'seller' ? `سيُحوَّل مبلغك (${money(o.payout)}) بعد ${day(o.release_at)}.` : 'سيُحوَّل المبلغ للبائع بعد مدة الحماية.'}</div>`;
   else if (o.status === 'released') act = `<div class="card">💸 حُوّل المبلغ بتاريخ ${day(o.released_at)}.</div>`;
   else if (o.status === 'defaulted') act = '<div class="card err">لم يُدفع المبلغ في المهلة وأُلغي الطلب.</div>';
+  const isB = o.rate_role === 'seller';
+  const rateCard = o.me === 'staff' ? '' : o.can_rate ? `<div class="card"><h3>⭐ قيّم ${isB ? 'البائع' : 'المشتري'}</h3>${isB ? [['s1', 'سرعة الشحن'], ['s2', 'جودة المنتج'], ['s3', 'جودة التغليف']] .map((x) => starPick(...x)).join('') : [['s1', 'سرعة الدفع'], ['s2', 'حسن التعامل']].map((x) => starPick(...x)).join('')}
+    <input id="rc" placeholder="تعليق (اختياري)" maxlength="300"><button class="btn block" id="rsend">إرسال التقييم</button></div>` : o.my_rating ? `<div class="card">⭐ تقييمك: <span style="color:#C9A24B">${starsTxt((o.my_rating.s1 + o.my_rating.s2 + (o.my_rating.s3 || 0)) / (o.my_rating.s3 ? 3 : 2))}</span></div>` : '';
+  const chatCard = `<div class="card" id="chatc"><h3>💬 محادثة ${o.me === 'buyer' ? 'مع البائع' : o.me === 'seller' ? 'مع المشتري' : 'الطرفين'}</h3><div id="cm" style="max-height:280px;overflow:auto"></div>
+    ${o.me === 'staff' ? '<div class="mut">عرض للقراءة فقط</div>' : '<div class="mut" style="font-size:12px">يُمنع الاتفاق على الدفع أو البيع خارج المنصة.</div><div class="row" style="margin-top:6px"><input id="ct" placeholder="اكتب رسالتك" maxlength="800" style="margin:0"><button class="btn sm" id="cs" style="flex:none">إرسال</button></div>'}</div>`;
   view.innerHTML = `<a href="#/my" class="mut">← طلباتي</a><div class="card" style="margin-top:8px"><div class="row"><b>${esc(o.title)}</b><span class="pill g" style="flex:none">${ST[o.status]}</span></div>
     <div class="steps">${steps.map((s, i) => `<div class="${i < cur ? 'done' : i === cur ? 'cur' : ''}">${s}</div>`).join('')}</div>
-    <div class="kv"><span>القيمة</span><b>${money(o.price)}</b></div>
+    <div class="kv"><span>القيمة</span><b>${money(o.price)}</b></div>${o.credit ? `<div class="kv"><span>عربون مخصوم</span><b>− ${money(o.credit)}</b></div><div class="kv"><span>المطلوب من المشتري</span><b>${money(o.due)}</b></div>` : ''}
     ${o.me !== 'buyer' && o.me !== undefined ? `<div class="kv"><span>عمولة المنصة</span><b>${money(o.commission || 0)}</b></div><div class="kv"><span>صافي البائع</span><b>${money(o.payout || 0)}</b></div>` : ''}
     ${o.carrier ? `<div class="kv"><span>الشحن</span><b>${esc(o.carrier)} · بوليصة ${esc(o.waybill)} · ${esc(o.eta)}</b></div>` : ''}
     ${o.contact ? `<div class="kv"><span>التواصل</span><b>${esc(o.contact.name)} · <a href="tel:${esc(o.contact.phone)}" style="color:var(--g)">${esc(o.contact.phone)}</a></b></div>` : ''}
-    ${o.receive_photo ? privImg(o.receive_photo) : ''}${o.pay_photo && o.me === 'staff' ? privImg(o.pay_photo) : ''}</div>${act}
+    ${o.other_rating ? `<div class="kv"><span>تقييم ${o.me === 'buyer' ? 'البائع' : 'المشتري'}</span><span>${ratingLine(o.other_rating)}</span></div>` : ''}
+    ${o.receive_photo ? privImg(o.receive_photo) : ''}${o.pay_photo && o.me === 'staff' ? privImg(o.pay_photo) : ''}</div>${act}${rateCard}${chatCard}
     ${o.invoices.map((i) => `<a class="btn line block" style="margin-bottom:8px" href="#/inv/${i.id}">🧾 فاتورة ${i.kind === 'buy' ? 'الشراء' : 'البيع'} ${esc(i.no)}</a>`).join('')}
     <a class="btn line block" href="#/support?order=${o.id}">💬 تواصل مع الدعم بخصوص الطلب</a>`;
   const ph = []; const paintPh = () => { const el = $('#pp'); if (!el) return; el.innerHTML = ph.map((u) => `<img data-priv="${u}" class="pp" style="width:76px;height:76px;border-radius:12px;object-fit:cover" alt="">`).join('') + (ph.length < 1 ? '<div class="pp add" id="adp">📷</div>' : ''); hydrate(el); $('#adp') && ($('#adp').onclick = () => run(async () => { ph.push(await pickImage('private')); paintPh(); })); };
   paintPh();
+  document.querySelectorAll('.sp').forEach((sp) => sp.querySelectorAll('i').forEach((i) => (i.onclick = () => { sp.dataset.v = i.dataset.s; sp.querySelectorAll('i').forEach((x) => (x.textContent = Number(x.dataset.s) <= Number(i.dataset.s) ? '★' : '☆')); })));
+  $('#rsend') && ($('#rsend').onclick = () => run(async () => {
+    const v = {}; document.querySelectorAll('.sp').forEach((sp) => (v[sp.dataset.k] = Number(sp.dataset.v)));
+    if (Object.values(v).some((x) => !x)) throw new Error('اختر عدد النجوم لكل بند');
+    await api('POST', `/orders/${id}/rate`, { ...v, comment: $('#rc').value }); toast('شكراً لتقييمك ⭐'); orderPage(id);
+  }, $('#rsend')));
+  let lastN = -1;
+  const loadChat = async () => {
+    const c = await api('GET', `/orders/${id}/chat`); const box = $('#cm'); if (!box || c.items.length === lastN) return; lastN = c.items.length;
+    box.innerHTML = c.items.length ? c.items.map((m) => `<div class="cb ${m.mine ? 'me' : 'th'}">${esc(m.text)}<div class="mut" style="font-size:11px">${when(m.at)}</div></div>`).join('') : '<div class="mut">لا رسائل بعد. ابدأ المحادثة.</div>';
+    box.scrollTop = box.scrollHeight;
+  };
+  loadChat(); every(loadChat, 5000);
+  $('#cs') && ($('#cs').onclick = () => run(async () => { const t = $('#ct').value.trim(); if (!t) return; await api('POST', `/orders/${id}/chat`, { text: t }); $('#ct').value = ''; lastN = -1; await loadChat(); }, $('#cs')));
   $('#pay') && ($('#pay').onclick = () => run(async () => { await api('POST', `/orders/${id}/pay`, { ref: $('#ref').value, photo: ph[0] }); toast('أُرسلت للمراجعة'); orderPage(id); }, $('#pay')));
   $('#ship') && ($('#ship').onclick = () => run(async () => { await api('POST', `/orders/${id}/ship`, { carrier: $('#car').value, waybill: $('#wb').value, eta: $('#eta').value }); toast('تم تأكيد الشحن'); orderPage(id); }, $('#ship')));
   $('#rcv') && ($('#rcv').onclick = () => run(async () => { await api('POST', `/orders/${id}/receive`, { photo: ph[0], note: $('#nt').value }); toast('تم إغلاق الطلب'); orderPage(id); }, $('#rcv')));
@@ -284,11 +376,11 @@ async function startPay(amount, pc) {
     return;
   }
   await loadOnce('link', pc.css); await loadOnce('script', pc.js);
-  const m = modal(`<h3>ادفع ${money(amount)}</h3><div class="mysr-form"></div><p class="mut" style="text-align:center">مدى · Visa · Mastercard · Apple Pay</p>`);
+  const m = modal(`<h3>ادفع ${money(amount)}</h3><div class="mysr-form"></div><p class="mut" style="text-align:center">مدى · Visa · Mastercard · Apple Pay${pc.stcpay ? ' · STC Pay' : ''}</p>`);
   window.Moyasar.init({
-    element: '.mysr-form', amount: p.amount_halalas, currency: 'SAR', description: 'شحن محفظة حراج', publishable_api_key: pc.publishable_key,
-    callback_url: p.callback_url, methods: ['creditcard', 'applepay'], supported_networks: ['mada', 'visa', 'mastercard'],
-    apple_pay: { country: 'SA', label: 'حراج', validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate' },
+    element: '.mysr-form', amount: p.amount_halalas, currency: 'SAR', description: 'شحن محفظة Used', publishable_api_key: pc.publishable_key,
+    callback_url: p.callback_url, methods: pc.stcpay ? ['creditcard', 'applepay', 'stcpay'] : ['creditcard', 'applepay'], supported_networks: ['mada', 'visa', 'mastercard'],
+    apple_pay: { country: 'SA', label: 'Used', validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate' },
   });
 }
 async function wallet() {
@@ -297,36 +389,47 @@ async function wallet() {
   const res = new URLSearchParams(location.hash.split('?')[1] || '').get('pay');
   if (res) { toast(res === 'ok' ? 'تم شحن رصيدك ✔' : 'لم تكتمل عملية الدفع'); history.replaceState(null, '', '#/wallet'); }
   view.innerHTML = `<h2 style="margin-bottom:10px">💰 محفظتي</h2><div class="card"><div class="mut">الرصيد</div><div class="big">${money(d.balance)}</div>
-    <div class="mut">يُستخدم لرسوم دخول المزادات (${money(cfg.entry_fee)}) والباقة (${money(cfg.package_fee)}).</div></div>
-    ${pc.mode !== 'manual' ? `<div class="card"><h3>⚡ شحن فوري</h3>${pc.mode === 'sim' ? '<div class="pill r">وضع تجريبي — لا أموال حقيقية</div>' : '<div class="mut">مدى · Visa · Mastercard · Apple Pay</div>'}
-      <div class="row" style="margin:10px 0">${[50, 100, 200, 500].map((x) => `<button class="btn line sm" data-q="${x}">${x}</button>`).join('')}</div>
+    ${d.held ? `<div class="mut">عربون محجوز في مزادات جارية: <b>${money(d.held)}</b> (يعود إليك إن لم تفز)</div>` : ''}
+    <div class="mut">يُستخدم لعربون المزايدات (${money(cfg.bid_deposit)} لكل مزايدة) واشتراك خدمة المزاد (${money(cfg.package_fee)} كل ${cfg.package_days} يوماً).</div>
+    <div class="mut" style="margin-top:6px">${me.package_until ? `🎟️ اشتراك المزادات فعّال حتى ${day(me.package_until)} · التجديد التلقائي: <b>${me.sub_auto ? 'مفعّل' : 'متوقف'}</b>` : 'لا يوجد اشتراك مزادات فعّال'}</div>
+    <div class="row" style="margin-top:6px"><button class="btn sm" id="wsub">${me.package_until ? 'تمديد الاشتراك' : 'اشترك'} بـ ${money(cfg.package_fee)}</button>${me.package_until || me.sub_auto === false ? `<button class="btn sm line" id="wauto">${me.sub_auto ? 'إيقاف التجديد التلقائي' : 'تفعيل التجديد التلقائي'}</button>` : ''}</div></div>
+    ${pc.mode !== 'manual' ? `<div class="card"><h3>⚡ شحن فوري</h3>${pc.mode === 'sim' ? '<div class="pill r">وضع تجريبي — لا أموال حقيقية</div>' : `<div class="mut">مدى · Visa · Mastercard · Apple Pay${pc.stcpay ? ' · STC Pay' : ''}</div>`}
+      <div class="row" style="margin:10px 0">${(pc.quick_amounts || [10, 30, 50, 100, 500]).map((x) => `<button class="btn line sm" data-q="${x}">${x}</button>`).join('')}</div>
       <input id="pa" type="number" inputmode="numeric" placeholder="أو اكتب المبلغ (من ${pc.min} إلى ${pc.max})"><button class="btn gold block" id="payb">ادفع الآن</button></div>` : ''}
-    <div class="card"><h3>${pc.mode !== 'manual' ? 'أو' : ''} شحن بالتحويل البنكي</h3><pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(cfg.bank_info || 'حوّل المبلغ لحساب المنصة ثم أرسل بيانات الحوالة')}</pre>
-    <label>المبلغ</label><input id="am" type="number" inputmode="numeric"><label>رقم الحوالة</label><input id="rf"><div class="photos" id="pp"></div><button class="btn block" id="tp" style="margin-top:10px">إرسال طلب الشحن</button></div>
+    <div class="card"><h3>🎟️ بطاقة شحن</h3><div class="mut">لديك بطاقة شحن (10 / 30 / 50 / 100 / 500 ر.س)؟ اكتب رقمها ورمز الأمان ليُضاف رصيدها فوراً.</div>
+      <label>رقم البطاقة (12 رقماً)</label><input id="vs" inputmode="numeric" placeholder="0000-0000-0000" dir="ltr" style="text-align:center;letter-spacing:1px" autocomplete="off">
+      <label>رمز الأمان (8 أرقام)</label><input id="vp" inputmode="numeric" placeholder="00000000" dir="ltr" style="text-align:center;letter-spacing:2px" autocomplete="off"><div class="mut">صلاحية البطاقة سنة من تفعيلها، وتُشحن مرة واحدة بكامل قيمتها.</div><button class="btn gold block" id="rd">اشحن بالبطاقة</button></div>
+    <div class="card"><h3>${pc.mode !== 'manual' ? 'أو' : ''} شحن بالتحويل البنكي أو STC Pay</h3>
+    <div class="row" style="margin:6px 0">${(pc.quick_amounts || [10, 30, 50, 100, 500]).map((x) => `<button class="btn line sm" data-qb="${x}">${x}</button>`).join('')}</div>${cfg.stcpay_info ? `<div class="kv" style="display:block"><b>STC Pay:</b><pre class="mut" style="white-space:pre-wrap;font-family:inherit;margin:2px 0">${esc(cfg.stcpay_info)}</pre></div>` : ''}<pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(cfg.bank_info || 'حوّل المبلغ لحساب المنصة ثم أرسل بيانات الحوالة')}</pre>
+    <label>المبلغ</label><input id="am" type="number" inputmode="numeric"><label>رقم الحوالة / العملية</label><input id="rf"><div class="photos" id="pp"></div><button class="btn block" id="tp" style="margin-top:10px">إرسال طلب الشحن</button></div>
     ${d.topups.length ? `<div class="card"><h3>طلبات الشحن</h3>${d.topups.map((t) => `<div class="kv"><span>${money(t.amount)} · ${day(t.created_at)}</span><b>${{ pending: 'قيد المراجعة', approved: 'تم', rejected: 'مرفوض: ' + esc(t.reject_reason) }[t.status]}</b></div>`).join('')}</div>` : ''}
-    ${d.txs.length ? `<div class="card"><h3>الحركات</h3>${d.txs.map((t) => `<div class="kv"><span>${{ topup: 'شحن', entry_fee: 'رسوم دخول مزاد', package: 'باقة' }[t.kind]} · ${day(t.created_at)}</span><b style="color:${t.amount > 0 ? 'var(--ok)' : 'var(--red)'}">${t.amount > 0 ? '+' : ''}${t.amount}</b></div>`).join('')}</div>` : ''}`;
+    ${d.txs.length ? `<div class="card"><h3>الحركات</h3>${d.txs.map((t) => `<div class="kv"><span>${{ topup: 'شحن', voucher: 'بطاقة شحن', entry_fee: 'رسوم دخول مزاد', package: 'اشتراك خدمة المزاد', bid_deposit: 'عربون مزايدة', bid_refund: 'استرداد عربون' }[t.kind] || t.kind} · ${day(t.created_at)}</span><b style="color:${t.amount > 0 ? 'var(--ok)' : 'var(--red)'}">${t.amount > 0 ? '+' : ''}${t.amount}</b></div>`).join('')}</div>` : ''}`;
   const paintPh = () => { $('#pp').innerHTML = photo ? `<img data-priv="${photo}" style="width:76px;height:76px;border-radius:12px;object-fit:cover" alt="">` : '<div class="pp add" id="adp">📷</div>'; hydrate($('#pp')); $('#adp') && ($('#adp').onclick = () => run(async () => { photo = await pickImage('private'); paintPh(); })); };
   paintPh();
+  $('#wsub').onclick = () => run(async () => { await api('POST', '/package/buy'); me = await api('GET', '/me'); toast('تم الاشتراك ✔'); wallet(); }, $('#wsub'));
+  $('#wauto') && ($('#wauto').onclick = () => run(async () => { await api('POST', '/package/auto', { on: !me.sub_auto }); me = await api('GET', '/me'); toast(me.sub_auto ? 'فُعّل التجديد التلقائي' : 'أُوقف التجديد التلقائي'); wallet(); }, $('#wauto')));
   document.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { $('#pa').value = b.dataset.q; }));
+  document.querySelectorAll('[data-qb]').forEach((b) => (b.onclick = () => { $('#am').value = b.dataset.qb; }));
+  $('#rd').onclick = () => run(async () => { const r = await api('POST', '/wallet/redeem', { serial: $('#vs').value, pin: $('#vp').value }); toast(`تم شحن ${money(r.amount)} ✔`); wallet(); }, $('#rd'));
   $('#payb') && ($('#payb').onclick = () => run(() => startPay(Number($('#pa').value), pc), $('#payb')));
   $('#tp').onclick = () => run(async () => { await api('POST', '/wallet/topup', { amount: Number($('#am').value), ref: $('#rf').value, photo }); toast('أُرسل الطلب للمراجعة'); wallet(); }, $('#tp'));
 }
 
 // ---- حسابي ----
-const VL = { none: 'غير موثّق', pending: 'قيد المراجعة', approved: 'موثّق ✅', rejected: 'مرفوض' };
+const VL = { suspended: 'العقد موقوف', none: 'غير موثّق', pending: 'قيد المراجعة', approved: 'موثّق ✅', rejected: 'مرفوض' };
 async function profile() {
   me = await api('GET', '/me');
   const verBox = (kind, label, why) => {
     const v = me.verified[kind];
     return `<div class="card"><div class="row"><b>توثيق ${label}</b><span class="pill ${v.status === 'approved' ? 'g' : ''}" style="flex:none">${VL[v.status]}</span></div><div class="mut">${why}</div>
       ${v.status === 'rejected' ? `<div class="err">سبب الرفض: ${esc(v.reason)}</div>` : ''}
-      ${v.status === 'none' || v.status === 'rejected' ? `<label>رقم الهوية / الإقامة</label><input data-id="${kind}" inputmode="numeric" maxlength="10"><div class="photos" data-ph="${kind}"></div><button class="btn sm" data-sub="${kind}" style="margin-top:8px">إرسال للتوثيق</button>` : ''}</div>`;
+      ${v.status === 'none' || v.status === 'rejected' ? `<button class="btn sm" data-wiz="${kind}" style="margin-top:8px">ابدأ التوثيق وتوقيع العقد</button>` : ''}${v.contract_id ? `<button class="btn sm line" data-ct="${v.contract_id}" style="margin-top:8px">📄 عرض العقد الموقّع</button>` : ''}</div>`;
   };
   view.innerHTML = `<div class="card"><h2>${esc(me.name)}</h2><div class="mut">${esc(me.phone)} ${me.role !== 'user' ? `· <span class="pill g">${{ admin: 'مشرف عام', finance: 'مشرف مالي', support: 'دعم فني' }[me.role]}</span>` : ''}</div>
       ${me.zone ? `<div class="mut">📍 نطاق ${esc(me.zone.name)}</div>` : ''}<button class="btn line sm" id="loc" style="margin-top:8px">📍 تحديث موقعي</button></div>
-    ${me.role === 'user' ? `<div class="card"><div class="row"><div><div class="mut">رصيد المحفظة</div><div class="big" style="font-size:26px">${money(me.wallet)}</div></div><a class="btn sm gold" href="#/wallet" style="flex:none">شحن الرصيد</a></div>
-      <hr style="border:0;border-top:1px dashed var(--line)"><b>🎟️ باقة الدخول المفتوح</b><div class="mut">${me.package_until ? `فعّالة حتى ${day(me.package_until)} — دخول مجاني لكل المزادات` : `ادخل كل المزادات بدون رسوم لكل مزاد لمدة ${cfg.package_days} يوماً`}</div>
-      <button class="btn sm" id="pkg" style="margin-top:8px">${me.package_until ? 'تمديد' : 'اشتراك'} بـ ${money(cfg.package_fee)}</button></div>
+    ${me.role === 'user' ? `<div class="card"><b>⭐ تقييماتي</b><div class="kv"><span>كبائع</span><span>${ratingLine(me.rating_seller)}</span></div><div class="kv"><span>كمشتري</span><span>${ratingLine(me.rating_buyer)}</span></div>${me.rating_seller.count ? `<div class="mut">سرعة الشحن ${me.rating_seller.s1} · جودة المنتج ${me.rating_seller.s2} · التغليف ${me.rating_seller.s3}</div>` : ''}</div><div class="card"><div class="row"><div><div class="mut">رصيد المحفظة</div><div class="big" style="font-size:26px">${money(me.wallet)}</div></div><a class="btn sm gold" href="#/wallet" style="flex:none">شحن الرصيد</a></div>
+      <hr style="border:0;border-top:1px dashed var(--line)"><b>🎟️ اشتراك خدمة المزاد</b><div class="mut">${me.package_until ? `فعّال حتى ${day(me.package_until)} · التجديد التلقائي: ${me.sub_auto ? 'مفعّل' : 'متوقف'}` : `${money(cfg.package_fee)} كل ${cfg.package_days} يوماً — شرط الدخول للمزادات (العربون ${money(cfg.bid_deposit)} لكل مزايدة)`}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="pkg">${me.package_until ? 'تمديد' : 'اشتراك'} بـ ${money(cfg.package_fee)}</button>${me.package_until || !me.sub_auto ? `<button class="btn sm line" id="pauto">${me.sub_auto ? 'إيقاف التجديد' : 'تفعيل التجديد'}</button>` : ''}</div></div>
       ${verBox('bidder', 'المزايد', 'مطلوب للدخول للمزادات والمزايدة.')}${verBox('seller', 'البائع', 'مطلوب لعرض السلع للبيع.')}
       <div class="card"><label>رقم الآيبان (لاستلام قيمة مبيعاتك)</label><input id="ib" value="${esc(me.iban)}" placeholder="SA…" dir="ltr"><button class="btn sm" id="sib">حفظ</button></div>` : ''}
     <div class="card"><label>اسمك</label><input id="nm" value="${esc(me.name)}"><button class="btn sm" id="snm">حفظ الاسم</button></div>
@@ -335,13 +438,14 @@ async function profile() {
     <a class="btn line block" style="margin-bottom:8px" href="#/support">💬 الدعم الفني</a>
     <button class="btn red block" id="out">تسجيل الخروج</button>`;
   $('#loc').onclick = locate;
-  $('#pkg') && ($('#pkg').onclick = () => run(async () => { await api('POST', '/package/buy'); toast('تم تفعيل الباقة'); profile(); }, $('#pkg')));
+  $('#pkg') && ($('#pkg').onclick = () => run(async () => { await api('POST', '/package/buy'); toast('تم تفعيل الاشتراك'); profile(); }, $('#pkg')));
+  $('#pauto') && ($('#pauto').onclick = () => run(async () => { await api('POST', '/package/auto', { on: !me.sub_auto }); toast(me.sub_auto ? 'أُوقف التجديد التلقائي' : 'فُعّل التجديد التلقائي'); me = await api('GET', '/me'); profile(); }, $('#pauto')));
   $('#sib') && ($('#sib').onclick = () => run(async () => { await api('PATCH', '/me', { iban: $('#ib').value }); toast('تم الحفظ'); }, $('#sib')));
   $('#snm').onclick = () => run(async () => { await api('PATCH', '/me', { name: $('#nm').value }); toast('تم الحفظ'); }, $('#snm'));
   $('#out').onclick = logout;
   const photos = {};
-  document.querySelectorAll('[data-ph]').forEach((el) => { const k = el.dataset.ph; const paint = () => { el.innerHTML = photos[k] ? `<img data-priv="${photos[k]}" style="width:76px;height:76px;border-radius:12px;object-fit:cover" alt="">` : '<div class="pp add">📷</div>'; hydrate(el); el.firstElementChild.onclick = () => run(async () => { photos[k] = await pickImage('private'); paint(); }); }; paint(); });
-  document.querySelectorAll('[data-sub]').forEach((b) => (b.onclick = () => run(async () => { const k = b.dataset.sub; await api('POST', '/verifications', { kind: k, id_number: $(`[data-id=${k}]`).value, id_photo: photos[k] }); toast('أُرسل للتوثيق'); profile(); }, b)));
+  document.querySelectorAll('[data-wiz]').forEach((b) => (b.onclick = () => verifyWizard(b.dataset.wiz)));
+  document.querySelectorAll('[data-ct]').forEach((b) => (b.onclick = () => run(() => showContract(b.dataset.ct), b)));
   pushUi();
 }
 async function pushUi() {
@@ -368,8 +472,8 @@ async function staffHome() {
   const o = await api('GET', '/admin/overview'); const r = me.role;
   const tile = (href, ic, label, n) => `<a class="card" href="${href}" style="display:block;text-align:center;margin:0"><div style="font-size:28px">${ic}</div><b>${label}</b>${n ? `<div><span class="pill r">${n}</span></div>` : ''}</a>`;
   const t = [];
-  if (r === 'admin' || r === 'support') t.push(tile('#/s/verif', '🪪', 'طلبات التوثيق', o.pending_verifications), tile('#/s/tickets', '💬', 'الدعم والبلاغات', o.open_tickets), tile('#/s/users', '👥', 'المستخدمون والحظر'));
-  if (r === 'admin' || r === 'finance') t.push(tile('#/s/topups', '💳', 'شحن المحافظ', o.pending_topups), tile('#/s/pay', '🧾', 'مراجعة الدفع', o.payments_review), tile('#/s/out', '💸', 'تحويل للبائعين', o.to_release), tile('#/s/report', '📊', 'التقارير المالية'));
+  if (r === 'admin' || r === 'support') t.push(tile('#/s/verif', '🪪', 'طلبات التوثيق', o.pending_verifications), tile('#/s/tickets', '💬', 'الدعم والبلاغات', o.open_tickets), tile('#/s/users', '👥', 'المستخدمون والحظر'), tile('#/s/contracts', '📄', 'عقود العملاء'));
+  if (r === 'admin' || r === 'finance') t.push(tile('#/s/topups', '💳', 'شحن المحافظ', o.pending_topups), tile('#/s/pay', '🧾', 'مراجعة الدفع', o.payments_review), tile('#/s/out', '💸', 'تحويل للبائعين', o.to_release), tile('#/s/report', '📊', 'التقارير المالية'), tile('#/s/cards', '🎟️', 'بطاقات الشحن'));
   if (r === 'finance') t.push(tile('#/s/tickets', '📦', 'إيصالات الاستلام', o.open_tickets));
   if (r === 'admin') t.push(tile('#/s/settings', '⚙️', 'الإعدادات والنطاقات'), tile('#/s/team', '🧑‍💼', 'الفريق'), tile('#/s/bans', '⛔', 'المحظورون'));
   view.innerHTML = `<h2 style="margin-bottom:10px">لوحة التحكم</h2><div class="grid" style="margin-bottom:12px"><div class="card" style="margin:0"><div class="mut">مزادات مفتوحة</div><div class="big">${o.open_auctions}</div></div><div class="card" style="margin:0"><div class="mut">المستخدمون</div><div class="big">${o.users}</div></div></div><div class="grid">${t.join('')}</div>`;
@@ -377,7 +481,8 @@ async function staffHome() {
 const back = '<a href="#/staff" class="mut">← لوحة التحكم</a>';
 async function sVerif() {
   const d = await api('GET', '/staff/verifications');
-  view.innerHTML = `${back}<h2 style="margin:8px 0">طلبات التوثيق</h2>${lst(d.items, (v) => `<div class="card"><b>${esc(v.name)}</b> <span class="pill">${v.kind === 'seller' ? 'بائع' : 'مزايد'}</span><div class="mut">${esc(v.phone)} · هوية ${esc(v.id_number)}</div>${privImg(v.id_photo)}<div class="row" style="margin-top:8px"><button class="btn sm" data-ok="${v.id}">قبول</button><button class="btn sm red" data-no="${v.id}">رفض</button></div></div>`)}`;
+  view.innerHTML = `${back}<h2 style="margin:8px 0">طلبات التوثيق</h2>${lst(d.items, (v) => `<div class="card"><b>${esc(v.name)}</b> <span class="pill">${v.kind === 'seller' ? 'بائع' : 'مزايد'}</span><div class="mut">${esc(v.phone)} · هوية ${esc(v.id_number)}</div>${privImg(v.id_photo)}${v.contract_id ? `<div class="mut">📄 العقد موقّع برمز OTP · ${when(v.contract_signed_at)} <a href="#" data-ct="${v.contract_id}" style="color:var(--g)">عرض العقد</a></div>` : ''}<div class="row" style="margin-top:8px"><button class="btn sm" data-ok="${v.id}">قبول</button><button class="btn sm red" data-no="${v.id}">رفض</button></div></div>`)}`;
+  document.querySelectorAll('[data-ct]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); run(() => showContract(b.dataset.ct)); }));
   document.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => run(async () => { await api('POST', `/staff/verifications/${b.dataset.ok}/decide`, { approve: true }); sVerif(); }, b)));
   document.querySelectorAll('[data-no]').forEach((b) => (b.onclick = () => { const r = prompt('سبب الرفض'); if (r) run(async () => { await api('POST', `/staff/verifications/${b.dataset.no}/decide`, { approve: false, reason: r }); sVerif(); }); }));
   hydrate();
@@ -391,7 +496,10 @@ async function sTopups() {
 }
 async function sPay() {
   const d = await api('GET', '/finance/orders?status=payment_review');
-  view.innerHTML = `${back}<h2 style="margin:8px 0">مراجعة دفع المشترين</h2>${lst(d.items, (o) => `<div class="card"><b>${esc(o.title)}</b><div class="big" style="font-size:24px">${money(o.price)}</div><div class="mut">المشتري: ${esc(o.buyer_name)} · حوالة: ${esc(o.pay_ref)}</div>${privImg(o.pay_photo)}<div class="row" style="margin-top:8px"><button class="btn sm" data-ok="${o.id}">تأكيد وصول المبلغ</button><button class="btn sm red" data-no="${o.id}">لم يصل</button></div></div>`)}`;
+  const f = (await api('GET', '/finance/orders?status=defaulted')).items.filter((o) => o.credit > 0 && !o.forfeit_to);
+  const fbox = f.length ? `<div class="card" style="background:#fbeee9"><h3>⚠️ عرابين مصادَرة بانتظار قرارك</h3>${f.map((o) => `<div class="card" style="margin:8px 0"><b>${esc(o.title)}</b><div class="mut">المشتري ${esc(o.buyer_name)} لم يدفع · عربون مصادَر ${money(o.credit)}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-fs="${o.id}">تحويله للبائع</button><button class="btn sm line" data-fp="${o.id}">احتفاظ المنصة به</button></div></div>`).join('')}</div>` : '';
+  view.innerHTML = `${back}${fbox}<h2 style="margin:8px 0">مراجعة دفع المشترين</h2>${lst(d.items, (o) => `<div class="card"><b>${esc(o.title)}</b><div class="big" style="font-size:24px">${money(o.due)}</div><div class="mut">${o.credit ? `(السلعة ${money(o.price)} − عربون ${money(o.credit)}) · ` : ''}المشتري: ${esc(o.buyer_name)} · حوالة: ${esc(o.pay_ref)}</div>${privImg(o.pay_photo)}<div class="row" style="margin-top:8px"><button class="btn sm" data-ok="${o.id}">تأكيد وصول المبلغ</button><button class="btn sm red" data-no="${o.id}">لم يصل</button></div></div>`)}`;
+  document.querySelectorAll('[data-fs],[data-fp]').forEach((b) => (b.onclick = () => { const toS = !!b.dataset.fs; if (confirm(toS ? 'تحويل العربون المصادَر إلى محفظة البائع؟' : 'احتفاظ المنصة بالعربون؟')) run(async () => { await api('POST', `/finance/orders/${b.dataset.fs || b.dataset.fp}/forfeit`, { to: toS ? 'seller' : 'platform' }); toast('تم'); sPay(); }, b); }));
   document.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => run(async () => { await api('POST', `/finance/orders/${b.dataset.ok}/payment`, { approve: true }); toast('صدرت الفاتورتان'); sPay(); }, b)));
   document.querySelectorAll('[data-no]').forEach((b) => (b.onclick = () => { const r = prompt('السبب'); if (r) run(async () => { await api('POST', `/finance/orders/${b.dataset.no}/payment`, { approve: false, reason: r }); sPay(); }); }));
   hydrate();
@@ -414,10 +522,27 @@ async function sTickets() {
   document.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { const r = prompt('سبب الإزالة'); if (r) run(async () => { await api('POST', `/admin/auctions/${b.dataset.rm}/remove`, { reason: r }); toast('أُزيل المزاد'); }); }));
   hydrate();
 }
+async function sContracts(q0) {
+  const q = q0 ?? decodeURIComponent(location.hash.split('?q=')[1] || '');
+  const d = await api('GET', `/staff/contracts?q=${encodeURIComponent(q)}`); const isA = me.role === 'admin';
+  const ST = { active: ['فعّال', 'g'], suspended: ['موقوف', 'r'], deleted: ['محذوف', 'r'] };
+  view.innerHTML = `${back}<h2 style="margin:8px 0">📄 عقود العملاء</h2><input id="q" placeholder="اسم، جوال، رقم هوية أو رقم عقد" value="${esc(q)}"><button class="btn sm" id="sq">بحث</button><div style="height:10px"></div>${lst(d.items, (c) => `<div class="card"><div class="row"><b>${esc(c.name)}</b><span class="pill ${ST[c.status][1]}" style="flex:none">${ST[c.status][0]}</span></div>
+    <div class="mut">${c.kind === 'seller' ? 'بائع' : 'مزايد'} · ${esc(c.phone)} · هوية ${esc(c.id_number)}</div><div class="mut">عقد ${esc(c.no)} · ${when(c.signed_at)}</div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn sm line" data-v="${c.id}">عرض</button>
+    ${c.status === 'active' ? `<button class="btn sm line" data-sp="${c.id}">إيقاف</button>` : c.status === 'suspended' ? `<button class="btn sm" data-ac="${c.id}">تفعيل</button>` : ''}
+    ${isA && c.status !== 'deleted' ? `<button class="btn sm line" data-ed="${c.id}" data-n="${esc(c.name)}" data-i="${esc(c.id_number)}">تعديل</button><button class="btn sm red" data-dl="${c.id}">حذف</button>` : ''}</div></div>`)}`;
+  const again = () => sContracts(q);
+  $('#sq').onclick = () => sContracts($('#q').value);
+  document.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => run(() => showContract(b.dataset.v), b)));
+  document.querySelectorAll('[data-sp]').forEach((b) => (b.onclick = () => { const r = prompt('سبب إيقاف العقد'); if (r) run(async () => { await api('POST', `/staff/contracts/${b.dataset.sp}/status`, { status: 'suspended', reason: r }); again(); }); }));
+  document.querySelectorAll('[data-ac]').forEach((b) => (b.onclick = () => run(async () => { await api('POST', `/staff/contracts/${b.dataset.ac}/status`, { status: 'active' }); again(); }, b)));
+  document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => { const n = prompt('الاسم الصحيح', b.dataset.n); if (n === null) return; const i = prompt('رقم الهوية/الإقامة', b.dataset.i); if (i === null) return; const r = prompt('سبب التعديل'); if (r) run(async () => { await api('POST', `/staff/contracts/${b.dataset.ed}/edit`, { name: n, id_number: i, reason: r }); toast('عُدّل وسُجّل في سجل العقد'); again(); }); }));
+  document.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = () => { const r = prompt('سبب حذف العقد (سيُطلب من العميل توقيع عقد جديد، وتبقى نسخة محفوظة للإدارة)'); if (r) run(async () => { await api('POST', `/staff/contracts/${b.dataset.dl}/delete`, { reason: r }); again(); }); }));
+}
 async function sUsers(q = '') {
   const d = await api('GET', `/admin/users?q=${encodeURIComponent(q)}`);
   view.innerHTML = `${back}<h2 style="margin:8px 0">المستخدمون</h2><input id="q" placeholder="بحث بالاسم أو الجوال" value="${esc(q)}"><button class="btn sm" id="sq">بحث</button><div style="height:10px"></div>${lst(d.items, (u) => `<div class="card"><div class="row"><b>${esc(u.name)}</b><span class="pill ${u.active ? 'g' : 'r'}" style="flex:none">${u.active ? 'نشط' : 'محظور'}</span></div><div class="mut">${esc(u.phone)} · مخالفات ${u.violations} · محفظة ${money(u.wallet)}</div>${u.ban_reason ? `<div class="err">${esc(u.ban_reason)}</div>` : ''}
-    ${u.role === 'user' ? (u.active ? `<button class="btn sm red" data-ban="${u.id}">حظر الحساب والجهاز</button>` : me.role === 'admin' ? `<button class="btn sm" data-un="${u.id}">فك الحظر</button>` : '') : '<span class="pill">إداري</span>'}</div>`)}`;
+    ${u.role === 'user' ? (u.active ? `<a class="btn sm line" href="#/s/contracts?q=${encodeURIComponent(u.phone)}">📄 العقود</a> <button class="btn sm red" data-ban="${u.id}">حظر الحساب والجهاز</button>` : me.role === 'admin' ? `<button class="btn sm" data-un="${u.id}">فك الحظر</button>` : '') : '<span class="pill">إداري</span>'}</div>`)}`;
   $('#sq').onclick = () => sUsers($('#q').value);
   document.querySelectorAll('[data-ban]').forEach((b) => (b.onclick = () => { const r = prompt('سبب الحظر'); if (r) run(async () => { await api('POST', `/admin/users/${b.dataset.ban}/ban`, { reason: r }); sUsers(q); }); }));
   document.querySelectorAll('[data-un]').forEach((b) => (b.onclick = () => run(async () => { await api('POST', `/admin/users/${b.dataset.un}/unban`); sUsers(q); }, b)));
@@ -437,20 +562,119 @@ async function sReport(p = 'day') {
 }
 async function sSettings() {
   const d = await api('GET', '/admin/settings'); const s = d.settings;
-  const F = [['entry_fee', 'رسوم دخول المزاد (ر.س) — عمولة الصالة'], ['package_fee', 'سعر الباقة المفتوحة (ر.س)'], ['package_days', 'مدة الباقة (أيام)'], ['max_bids', 'عدد المزايدات لكل مزايد في المزاد'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['commission_pct', 'عمولة المنصة على البيع (%)'], ['vat_pct', 'ضريبة القيمة المضافة (%)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
-  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2><div class="card">${F.map(([k, l]) => `<label>${l}</label><input data-k="${k}" type="number" step="any" value="${s[k]}">`).join('')}
+  const F = [['package_fee', 'اشتراك خدمة المزاد (ر.س) — غير مستردّ'], ['package_days', 'مدة الاشتراك (أيام)'], ['bid_deposit', 'عربون كل مزايدة (ر.س) — يعود للخاسر ويُخصم من سعر الفائز'], ['default_suspend_days', 'إيقاف من فاز ولم يدفع عن المزايدة (أيام) — وعربونه يُصادَر'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['show_full_names', 'إظهار الأسماء الكاملة للمزايدين (1=نعم، 0=حرف واحد)'], ['reveal_at_close', 'إظهار بيانات المشتري/البائع بعد إغلاق المزاد (1=نعم، 0=بعد الدفع فقط)'], ['pay_stcpay', 'تفعيل STC Pay في الدفع الإلكتروني (1=نعم — بعد تفعيله في مُيسر)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
+  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2><div class="card"><h3>💼 العمولة والضريبة</h3>
+    <label>عمولة المنصة على البيع</label><select data-k="commission_on"><option value="1" ${s.commission_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.commission_on ? '' : 'selected'}>مغلقة (بلا عمولة)</option></select>
+    <label>نسبة العمولة (%)</label><input data-k="commission_pct" type="number" step="any" min="0" max="50" value="${s.commission_pct}">
+    <label>ضريبة القيمة المضافة على رسوم المنصة</label><select data-k="vat_on"><option value="1" ${s.vat_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.vat_on ? '' : 'selected'}>مغلقة (بلا ضريبة)</option></select>
+    <label>نسبة الضريبة (%)</label><input data-k="vat_pct" type="number" step="any" min="0" max="30" value="${s.vat_pct}">
+    <div class="mut">تُطبَّق على الطلبات الجديدة فقط، وما سبق يبقى بنسبه وقت ثبوت المزاد.</div><hr style="border:0;border-top:1px dashed var(--line)">${F.map(([k, l]) => `<label>${l}</label><input data-k="${k}" type="number" step="any" value="${s[k]}">`).join('')}
     <label>بيانات الحساب البنكي للمنصة (تظهر للمشترين)</label><textarea data-k="bank_info" rows="3">${esc(s.bank_info)}</textarea>
+    <label>بيانات STC Pay للتحويل (رقم الجوال واسم المستلم)</label><textarea data-k="stcpay_info" rows="2">${esc(s.stcpay_info)}</textarea>
     <label>اسم المنشأة في الفاتورة</label><input data-k="invoice_name" value="${esc(s.invoice_name)}"><label>الرقم الضريبي</label><input data-k="invoice_vat_no" value="${esc(s.invoice_vat_no)}"><label>العنوان</label><input data-k="invoice_address" value="${esc(s.invoice_address)}">
     <button class="btn block" id="sv">حفظ الإعدادات</button></div>
     <div class="card"><h3>نطاق كل مدينة (كم)</h3><div class="mut">المزاد يراه سكان المدينة داخل هذا النطاق فقط.</div>${d.zones.map((z) => `<div class="row" style="margin-top:6px"><span>${esc(z.name)}</span><input data-z="${z.id}" type="number" value="${z.radius_km}" style="margin:0"></div>`).join('')}<button class="btn block" id="sz" style="margin-top:10px">حفظ النطاقات</button></div>`;
   const bots = await api('GET', '/admin/bots');
   view.insertAdjacentHTML('beforeend', `<div class="card"><h3>🤖 بوتات المزايدة التجريبية</h3><div class="mut">عند تشغيلها تزايد حسابات تجريبية على أي مزاد تفتحه، وتفوز وتدفع وتستلم تلقائياً لتجرّب كل المراحل. <b>أوقفها واحذفها قبل الإطلاق الحقيقي.</b></div>
-    <div class="kv"><span>الحالة</span><b>${bots.enabled ? '🟢 تعمل' : '⚪ متوقفة'}</b></div><div class="kv"><span>عدد الحسابات التجريبية</span><b>${bots.count}</b></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm ${bots.enabled ? 'red' : ''}" id="botT">${bots.enabled ? 'إيقاف البوتات' : 'تشغيل البوتات'}</button><button class="btn sm line" id="botD">حذف كل البوتات</button></div></div>`);
+    <div class="kv"><span>الحالة</span><b>${bots.enabled ? '🟢 تعمل' : '⚪ متوقفة'}</b></div><div class="kv"><span>الحسابات المنشأة حالياً</span><b>${bots.count}</b></div><label>عدد البوتات لكل مدينة (1–50)</label><input id="botN" type="number" min="1" max="50" value="${bots.target}">
+    <div class="row" style="margin-top:10px"><button class="btn sm ${bots.enabled ? 'red' : ''}" id="botT">${bots.enabled ? 'إيقاف البوتات' : 'تشغيل البوتات'}</button><button class="btn sm line" id="botS">حفظ العدد</button><button class="btn sm line" id="botD">حذف كل البوتات</button></div></div>`);
+  $('#botS').onclick = () => run(async () => { await api('POST', '/admin/bots', { count: Number($('#botN').value) }); toast('حُفظ عدد البوتات'); sSettings(); }, $('#botS'));
   $('#botT').onclick = () => run(async () => { await api('POST', '/admin/bots', { enabled: !bots.enabled }); sSettings(); }, $('#botT'));
   $('#botD').onclick = () => { if (confirm('سيُوقَف البوتات وتُحذف حساباتها ومزايداتها وطلباتها. متأكد؟')) run(async () => { await api('POST', '/admin/bots/delete'); toast('حُذفت البوتات'); sSettings(); }); };
   $('#sv').onclick = () => run(async () => { const b = {}; document.querySelectorAll('[data-k]').forEach((i) => (b[i.dataset.k] = i.tagName === 'TEXTAREA' || ['bank_info', 'invoice_name', 'invoice_vat_no', 'invoice_address'].includes(i.dataset.k) ? i.value : Number(i.value))); await api('POST', '/admin/settings', b); cfg = await api('GET', '/config'); toast('حُفظت الإعدادات'); }, $('#sv'));
   $('#sz').onclick = () => run(async () => { for (const i of document.querySelectorAll('[data-z]')) await api('POST', `/admin/zones/${i.dataset.z}`, { radius_km: Number(i.value) }); toast('حُفظت النطاقات'); }, $('#sz'));
+}
+// ---- بطاقات الشحن: إصدار وتفعيل وبحث وتصدير PDF ----
+function pdfFromJpegs(pages) {
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+  const push = (x) => { const u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); len += u.length; };
+  const obj = (id, body) => { offs[id] = len; push(`${id} 0 obj\n${body}\nendobj\n`); };
+  const n = pages.length, pw = 595.28, ph = 841.89;
+  push('%PDF-1.4\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Count ${n} /Kids [${pages.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] >>`);
+  pages.forEach((p, i) => {
+    const id = 3 + 3 * i, cs = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
+    obj(id + 1, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
+    offs[id + 2] = len; push(`${id + 2} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.data.length} >>\nstream\n`); push(p.data); push('\nendstream\nendobj\n');
+  });
+  const total = 3 + 3 * n, xref = len;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let i = 1; i < total; i++) push(`${String(offs[i]).padStart(10, '0')} 00000 n \n`);
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+const VST = { inactive: 'غير مفعّلة', active: 'مفعّلة', expired: 'منتهية', redeemed: 'مستخدمة', void: 'ملغاة' };
+const isoDay = (t) => (t ? new Date(t + 3 * 3600e3).toISOString().slice(0, 10) : '—');
+async function cardsPdf(amount, cards, subtitle) {
+  try { await document.fonts.load('700 40px Cairo'); await document.fonts.load('400 30px Cairo'); } catch { /* الخط الاحتياطي */ }
+  const W = 1240, H = 1754, PER = 24, pages = Math.max(1, Math.ceil(cards.length / PER)), out = [];
+  const F = 'Cairo, "Segoe UI", Tahoma, sans-serif', M = '"Courier New", ui-monospace, monospace';
+  const stText = (c) => (c.status === 'active' ? `مفعّلة حتى ${isoDay(c.expires_at)}` : VST[c.status] || 'غير مفعّلة');
+  for (let p = 0; p < pages; p++) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#0B1F4B'; x.fillRect(0, 0, W, 170); x.fillStyle = '#2F54A8'; x.fillRect(0, 170, W, 8);
+    x.fillStyle = '#fff'; x.direction = 'rtl'; x.textAlign = 'right'; x.font = `700 56px ${F}`; x.fillText('Used — بطاقات شحن الرصيد', W - 60, 85);
+    x.font = `400 30px ${F}`; x.fillText(`فئة ${amount} ر.س · ${cards.length} بطاقة · ${subtitle}`, W - 60, 135);
+    const cols = [{ c: 1150, t: 'م' }, { c: 830, t: 'رقم البطاقة' }, { c: 500, t: 'رمز الأمان' }, { c: 200, t: 'الحالة / الصلاحية' }];
+    x.fillStyle = '#EFE6CB'; x.fillRect(40, 205, W - 80, 62); x.fillStyle = '#0B1F4B'; x.textAlign = 'center'; x.font = `700 28px ${F}`;
+    cols.forEach((k) => x.fillText(k.t, k.c, 247));
+    cards.slice(p * PER, p * PER + PER).forEach((cd, i) => {
+      const y = 267 + i * 58; if (i % 2) { x.fillStyle = '#F7F0DF'; x.fillRect(40, y, W - 80, 58); }
+      x.fillStyle = '#222'; x.textAlign = 'center'; x.direction = 'ltr';
+      x.font = `400 26px ${M}`; x.fillText(String(p * PER + i + 1), cols[0].c, y + 39);
+      x.font = `700 32px ${M}`; x.fillText(cd.serial, cols[1].c, y + 40); x.fillText(cd.pin, cols[2].c, y + 40);
+      x.direction = 'rtl'; x.font = `400 24px ${F}`; x.fillStyle = cd.status === 'active' ? '#1B3A7A' : '#555'; x.fillText(stText(cd), cols[3].c, y + 38);
+    });
+    x.strokeStyle = '#d8cfae'; x.lineWidth = 2; x.strokeRect(40, 205, W - 80, 62 + Math.min(PER, cards.length - p * PER) * 58);
+    x.fillStyle = '#a33'; x.textAlign = 'center'; x.direction = 'rtl'; x.font = `700 26px ${F}`; x.fillText('سرّي — لا تشارك هذا الملف مع أحد. كل بطاقة تُشحن مرة واحدة، وصلاحيتها سنة من تاريخ التفعيل.', W / 2, 1690);
+    x.fillStyle = '#777'; x.font = `400 22px ${F}`; x.fillText(`صفحة ${p + 1} من ${pages} · صدر في ${isoDay(Date.now())}`, W / 2, 1728);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.93));
+    out.push({ data: new Uint8Array(await blob.arrayBuffer()), w: W, h: H });
+  }
+  return pdfFromJpegs(out);
+}
+function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+async function sCards() {
+  const d = await api('GET', '/finance/vouchers'); const AM = [10, 30, 50, 100, 500], isAdmin = me.role === 'admin';
+  const cnt = (a, k) => (d.summary.find((x) => x.amount === a && x.st === k) || {}).n || 0;
+  const vItem = (v) => `<div class="card" style="margin:8px 0"><div class="row"><b dir="ltr" style="flex:none;font-family:monospace;font-size:17px">${esc(v.serial)}</b><span class="pill ${v.status === 'active' ? 'g' : v.status === 'inactive' ? '' : 'r'}" style="flex:none">${VST[v.status]}</span></div>
+    <div class="kv"><span>الفئة</span><b>${money(v.amount)}</b></div>
+    <div class="kv"><span>التفعيل</span><b>${v.activated_at ? day(v.activated_at) : 'غير مفعّلة'}</b></div>
+    <div class="kv"><span>تنتهي الصلاحية</span><b>${v.expires_at ? day(v.expires_at) : '—'}</b></div>
+    ${v.redeemed_at ? `<div class="kv"><span>شُحنت بواسطة</span><b>${esc(v.redeemer || '')} · ${esc(v.redeemer_phone || '')} · ${day(v.redeemed_at)}</b></div>` : ''}${v.note ? `<div class="mut">${esc(v.note)}</div>` : ''}
+    <div class="row" style="margin-top:6px">${v.status === 'inactive' ? `<button class="btn sm" data-act="${v.id}">تفعيل (بدء السنة)</button>` : ''}${['inactive', 'active'].includes(v.status) ? `<button class="btn sm line" data-void="${v.id}">إلغاء البطاقة</button>` : ''}</div></div>`;
+  view.innerHTML = `${back}<h2 style="margin:8px 0">🎟️ بطاقات شحن الرصيد</h2>
+    <div class="card"><h3>🔎 بحث عن بطاقة</h3><input id="vq" inputmode="numeric" placeholder="رقم البطاقة (4 أرقام فأكثر)" dir="ltr" style="text-align:center"><button class="btn block" id="vsr">بحث</button><div id="vres"></div></div>
+    <div class="card"><h3>إصدار بطاقات جديدة</h3><label>الفئة</label><select id="vam">${AM.map((x) => `<option value="${x}">${x} ر.س</option>`).join('')}</select><label>العدد (حتى 500)</label><input id="vqt" type="number" value="10" min="1" max="500">
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="vact" style="width:auto;margin:0"> فعّلها فور الإصدار (تبدأ صلاحية سنة الآن)</label>
+      <button class="btn gold block" id="vgen">إصدار</button><div class="mut" style="margin-top:6px">تُصدَر غير مفعّلة افتراضياً، فلا تعمل إلا بعد تفعيلها عند البيع. صلاحية كل بطاقة سنة من تفعيلها، وتُشحن مرة واحدة بكامل قيمتها.</div><div id="vout"></div></div>
+    <div class="card"><h3>المخزون</h3>${AM.map((a) => `<div class="kv" style="display:block"><b>${a} ر.س</b><div class="mut">غير مفعّلة ${cnt(a, 'inactive')} · مفعّلة ${cnt(a, 'active')} · منتهية ${cnt(a, 'expired')} · مستخدمة ${cnt(a, 'redeemed')} · ملغاة ${cnt(a, 'void')}</div>${isAdmin ? `<button class="btn sm line" data-exp="${a}">⬇️ تصدير PDF</button>` : ''}</div>`).join('')}
+      ${isAdmin ? `<label>ما يُصدَّر</label><select id="emode"><option value="unused">البطاقات غير المستخدمة (غير مفعّلة + مفعّلة)</option><option value="all">كل البطاقات في هذه الفئة</option></select><div class="mut">التصدير للمشرف العام فقط، ويحتوي رقم البطاقة ورمز الأمان.</div>` : '<div class="mut">التصدير متاح للمشرف العام فقط.</div>'}</div>
+    ${d.batches.some((x) => x.inactive > 0) ? `<div class="card"><h3>دفعات تنتظر التفعيل</h3>${d.batches.filter((x) => x.inactive > 0).map((x) => `<div class="kv"><span>${x.amount} ر.س · ${x.inactive} من ${x.total} · ${day(x.created_at)}</span><button class="btn sm" data-bat="${x.batch}">تفعيل الدفعة</button></div>`).join('')}</div>` : ''}`;
+  const bindItems = (root) => {
+    root.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { const n = prompt('ملاحظة (اختياري: لمن بيعت)'); if (n !== null) run(async () => { await api('POST', '/finance/vouchers/activate', { id: b.dataset.act, note: n }); toast('تم التفعيل'); $('#vsr').click(); }, b); }));
+    root.querySelectorAll('[data-void]').forEach((b) => (b.onclick = () => { if (confirm('إلغاء هذه البطاقة نهائياً؟')) run(async () => { await api('POST', `/finance/vouchers/${b.dataset.void}/void`); $('#vsr').click(); }, b); }));
+  };
+  $('#vsr').onclick = () => run(async () => { const r = await api('GET', `/finance/vouchers/search?q=${encodeURIComponent($('#vq').value)}`); $('#vres').innerHTML = r.items.length ? r.items.map(vItem).join('') : '<div class="mut" style="margin-top:8px">لا توجد بطاقة بهذا الرقم</div>'; bindItems($('#vres')); }, $('#vsr'));
+  $('#vgen').onclick = () => run(async () => {
+    const g = await api('POST', '/finance/vouchers/generate', { amount: Number($('#vam').value), qty: Number($('#vqt').value), activate: $('#vact').checked });
+    const cards = g.cards.map((c) => ({ ...c, status: g.activated ? 'active' : 'inactive', expires_at: g.activated ? Date.now() + 365 * 86400e3 : null }));
+    $('#vout').innerHTML = `<div class="ok" style="margin-top:8px">أُصدرت ${cards.length} بطاقة فئة ${g.amount} ر.س ${g.activated ? '(مفعّلة)' : '(غير مفعّلة)'}</div>
+      <div class="row"><button class="btn sm gold" id="vpdf">⬇️ تنزيل PDF</button>${g.activated ? '' : `<button class="btn sm" id="vbat">تفعيل الدفعة</button>`}</div>`;
+    $('#vpdf').onclick = () => run(async () => saveBlob(await cardsPdf(g.amount, cards, 'دفعة جديدة'), `haraj-cards-${g.amount}-${g.batch}.pdf`), $('#vpdf'));
+    $('#vbat') && ($('#vbat').onclick = () => run(async () => { await api('POST', '/finance/vouchers/activate', { batch: g.batch }); toast('فُعّلت الدفعة'); sCards(); }, $('#vbat')));
+    toast('تم الإصدار');
+  }, $('#vgen'));
+  document.querySelectorAll('[data-bat]').forEach((b) => (b.onclick = () => { if (confirm('تفعيل كل بطاقات هذه الدفعة وبدء صلاحية سنة؟')) run(async () => { await api('POST', '/finance/vouchers/activate', { batch: b.dataset.bat }); toast('فُعّلت الدفعة'); sCards(); }, b); }));
+  document.querySelectorAll('[data-exp]').forEach((b) => (b.onclick = () => run(async () => {
+    const amount = Number(b.dataset.exp), mode = $('#emode').value;
+    const r = await api('POST', '/admin/vouchers/export', { amount, status: mode });
+    if (!r.count) return toast('لا توجد بطاقات للتصدير في هذه الفئة');
+    saveBlob(await cardsPdf(amount, r.cards, mode === 'all' ? 'كل البطاقات' : 'غير المستخدمة'), `haraj-cards-${amount}.pdf`); toast(`صُدّرت ${r.count} بطاقة`);
+  }, b)));
 }
 async function sTeam() {
   const d = await api('GET', '/admin/staff');
@@ -506,8 +730,10 @@ async function render() {
     else if (pathname === '/s/out') await sOut();
     else if (pathname === '/s/tickets') await sTickets();
     else if (pathname === '/s/users') await sUsers();
+    else if (pathname === '/s/contracts') await sContracts();
     else if (pathname === '/s/report') await sReport();
     else if (pathname === '/s/settings') await sSettings();
+    else if (pathname === '/s/cards') await sCards();
     else if (pathname === '/s/team') await sTeam();
     else if (pathname === '/s/bans') await sBans();
     else view.innerHTML = '<div class="empty">الصفحة غير موجودة</div>';

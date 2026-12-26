@@ -29,5 +29,5 @@ const cfg = {
 };
 const app = await createApp(cfg);
 const port = Number(env.PORT || 3000);
-app.server.listen(port, () => console.log(`حراج يعمل على المنفذ ${port} (${app.db.kind})`));
+app.server.listen(port, () => console.log(`Used يعمل على المنفذ ${port} (${app.db.kind})`));
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => app.close().then(() => process.exit(0)));

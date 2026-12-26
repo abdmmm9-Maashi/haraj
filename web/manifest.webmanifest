@@ -1,6 +1,6 @@
 {
-  "name": "حراج — مزادات أونلاين", "short_name": "حراج", "description": "مزادات مباشرة للجديد والمستعمل داخل مدينتك",
-  "lang": "ar", "dir": "rtl", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#FBF7EC", "theme_color": "#14532D",
+  "name": "Used — مزادات أونلاين", "short_name": "Used", "description": "مزادات مباشرة للجديد والمستعمل داخل مدينتك",
+  "lang": "ar", "dir": "rtl", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#F7F0DF", "theme_color": "#0B1F4B",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

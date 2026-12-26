@@ -10,7 +10,7 @@ const toPg = (sql) => {
   return sql.replace(/\?/g, () => '$' + ++i);
 };
 // ترقية قواعد بيانات قديمة: إضافة الأعمدة الجديدة إن لم تكن موجودة (الخطأ عند وجودها يُتجاهل)
-const MIGRATIONS = ['ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0'];
+const MIGRATIONS = ['ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE users ADD COLUMN sub_auto INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE orders ADD COLUMN credit INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE users ADD COLUMN bid_ban_until BIGINT', 'ALTER TABLE orders ADD COLUMN forfeit_to TEXT', 'ALTER TABLE verifications ADD COLUMN contract_id TEXT'];
 const clean = (p) => p.map((v) => (v === undefined ? null : typeof v === 'boolean' ? Number(v) : v));
 
 export async function createDb({ databaseUrl, sqlitePath }) {

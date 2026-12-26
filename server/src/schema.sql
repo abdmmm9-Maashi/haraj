@@ -90,3 +90,47 @@ CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, amount INTEGER NOT NULL, provider TEXT NOT NULL,
   provider_ref TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'initiated', created_at BIGINT NOT NULL, paid_at BIGINT
 );
+
+-- بطاقات شحن الرصيد: رقم البطاقة (serial) ظاهر، ورمز الأمان لا يُحفظ إلا بصمته (للتحقق) ونسخة مشفّرة (للتصدير من المشرف العام)
+CREATE TABLE IF NOT EXISTS vouchers (
+  id TEXT PRIMARY KEY, serial TEXT NOT NULL UNIQUE, pin_hash TEXT NOT NULL, pin_enc TEXT NOT NULL, amount INTEGER NOT NULL, batch TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'inactive',   -- inactive (غير مفعّلة) | active (مفعّلة، صلاحية سنة) | redeemed (استُخدمت) | void (ملغاة)
+  note TEXT, activated_at BIGINT, expires_at BIGINT, created_by TEXT, redeemed_by TEXT, redeemed_at BIGINT, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vch_status ON vouchers(status, amount);
+CREATE INDEX IF NOT EXISTS idx_vch_batch ON vouchers(batch);
+
+CREATE TABLE IF NOT EXISTS deposits (
+  id TEXT PRIMARY KEY, auction_id TEXT NOT NULL, user_id TEXT NOT NULL, amount INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'held',   -- held | applied | refunded
+  created_at BIGINT NOT NULL, settled_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_dep_auc ON deposits(auction_id, user_id, status);
+
+CREATE TABLE IF NOT EXISTS terms_accept (
+  id TEXT PRIMARY KEY, phone TEXT NOT NULL, user_id TEXT, version TEXT NOT NULL, text_hash TEXT NOT NULL,
+  ip TEXT, device TEXT, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_terms_phone ON terms_accept(phone);
+CREATE TABLE IF NOT EXISTS contracts (
+  id TEXT PRIMARY KEY, no TEXT NOT NULL, company TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, version TEXT NOT NULL, name TEXT NOT NULL, id_number TEXT NOT NULL, phone TEXT NOT NULL,
+  text TEXT NOT NULL, text_hash TEXT NOT NULL, ip TEXT, device TEXT, signed_at BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active'   -- active | suspended | deleted
+);
+CREATE INDEX IF NOT EXISTS idx_contracts_user ON contracts(user_id, kind);
+CREATE TABLE IF NOT EXISTS contract_events (
+  id TEXT PRIMARY KEY, contract_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT, by_user TEXT, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cev ON contract_events(contract_id, created_at);
+
+CREATE TABLE IF NOT EXISTS ratings (
+  id TEXT PRIMARY KEY, order_id TEXT NOT NULL, rater_id TEXT NOT NULL, ratee_id TEXT NOT NULL,
+  role TEXT NOT NULL,                      -- دور المُقيَّم: seller | buyer
+  s1 INTEGER NOT NULL, s2 INTEGER NOT NULL, s3 INTEGER, avg DOUBLE PRECISION NOT NULL, comment TEXT, created_at BIGINT NOT NULL,
+  UNIQUE (order_id, rater_id)
+);
+CREATE INDEX IF NOT EXISTS idx_rat_ratee ON ratings(ratee_id, role);
+CREATE TABLE IF NOT EXISTS chat_msgs (
+  id TEXT PRIMARY KEY, order_id TEXT NOT NULL, sender_id TEXT NOT NULL, text TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_order ON chat_msgs(order_id, created_at);

@@ -1,5 +1,5 @@
 // Service worker: يخزّن هيكل التطبيق فقط. لا يخزّن /api أبداً (بيانات حيّة وخاصة).
-const CACHE = 'haraj-shell-v3';
+const CACHE = 'haraj-shell-v10';
 const SHELL = ['/', '/styles.css', '/app.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -26,7 +26,7 @@ self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (wins.some((w) => w.visibilityState === 'visible')) return; // التطبيق مفتوح أمامه: يكفي الصوت داخل الصفحة
-    await self.registration.showNotification(d.title || 'حراج', {
+    await self.registration.showNotification(d.title || 'Used', {
       body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: d.tag || 'haraj', renotify: true,
       vibrate: [200, 100, 200, 100, 300], data: { url: d.url || '/' }, dir: 'rtl', lang: 'ar',
     });
