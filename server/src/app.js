@@ -613,6 +613,28 @@ export async function createApp(cfg) {
     return { items: rows.map(auctionCard) };
   });
 
+  // ---- عرض عام للزوار (بدون تسجيل دخول): قراءة فقط، بلا بيانات شخصية ----
+  route('GET', '/api/public/auctions', false, async ({ query }) => {
+    const q = String(query.q || '').trim().slice(0, 40);
+    const zone = String(query.zone || '').trim().slice(0, 40);
+    const zw = zone ? ' AND a.zone_id=?' : '', zp = zone ? [zone] : [];
+    const qw = q ? ' AND a.title LIKE ?' : '', qp = q ? [`%${q}%`] : [];
+    let rows = await db.all(`${AUC_SELECT} WHERE a.status='open' AND a.end_at>?${zw}${qw} ORDER BY a.end_at ASC LIMIT 60`, [now(), ...zp, ...qp]);
+    if (rows.length < 10) rows = rows.concat(await db.all(`${AUC_SELECT} WHERE a.status IN ('sold','no_sale')${zw}${qw} ORDER BY a.end_at DESC LIMIT ?`, [...zp, ...qp, 10 - rows.length]));
+    return { items: rows.map(auctionCard) };
+  });
+  route('GET', '/api/public/auctions/:id', false, async ({ params }) => {
+    const a = await db.get(`${AUC_SELECT} WHERE a.id=?`, [params.id]);
+    if (!a) throw new HttpError(404, 'غير موجود');
+    const bids = await db.all('SELECT b.amount,b.created_at,u.name FROM bids b JOIN users u ON u.id=b.user_id WHERE b.auction_id=? ORDER BY b.amount DESC, b.created_at ASC LIMIT 40', [a.id]);
+    const seller = await db.get('SELECT name FROM users WHERE id=?', [a.seller_id]);
+    return {
+      ...auctionCard(a), description: a.description, photos: photosOf(a), shipping_by: a.shipping_by, min_increment: a.min_increment, start_at: a.start_at,
+      seller_name: cleanName(seller?.name), seller_rating: await ratingSummary(a.seller_id, 'seller'), server_now: now(),
+      bids: bids.map((b, i) => ({ rank: i + 1, label: cleanName(b.name), amount: b.amount, at: b.created_at })),
+    };
+  });
+
   async function auctionDetail(a, user) {
     const s = await S();
     const entry = await db.get('SELECT * FROM entries WHERE auction_id=? AND user_id=?', [a.id, user.id]);

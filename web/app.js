@@ -126,7 +126,7 @@ function loginView() {
     <div class="hero"><h1>Used<br>اعرض ما لا تحتاجه بمزاد مباشر</h1><p>جديد ومستعمل داخل مدينتك. زايد، اربح، واستلم بحماية المنصة.</p></div>
     <div class="card" id="lf"><label>رقم الجوال</label><input id="ph" type="tel" inputmode="numeric" placeholder="05xxxxxxxx" autocomplete="tel">
       <button class="btn block" id="go">إرسال رمز التحقق</button><div class="err" id="e"></div></div>
-    <p class="mut" style="text-align:center">التسجيل الجديد يتطلب قراءة <a href="#" id="tl" style="color:var(--g)">الشروط</a> والموافقة عليها · <a href="/privacy.html" style="color:var(--g)">الخصوصية</a></p>`;
+    <p style="text-align:center"><a class="btn line sm" href="#/">👀 تصفح المزادات بدون تسجيل</a></p><p class="mut" style="text-align:center">التسجيل الجديد يتطلب قراءة <a href="#" id="tl" style="color:var(--g)">الشروط</a> والموافقة عليها · <a href="/privacy.html" style="color:var(--g)">الخصوصية</a></p>`;
   const codeStep = (phone, r) => {
     $('#lf').innerHTML = `<label>رمز التحقق المرسل لجوالك</label><input id="cd" inputmode="numeric" maxlength="6" placeholder="------">${r.new_user ? '<label>اسمك الكامل (كما في الهوية)</label><input id="nm" placeholder="الاسم الكامل">' : ''}${r.dev_code ? `<p class="mut">رمز التجربة: <b>${r.dev_code}</b></p>` : ''}<button class="btn block" id="ok">دخول</button><div class="err" id="e"></div>`;
     $('#ok').onclick = () => run(async () => {
@@ -148,6 +148,45 @@ function loginView() {
     codeStep(phone, r);
   }, $('#go'));
   $('#tl').onclick = (e) => { e.preventDefault(); run(async () => { const t = await api('GET', '/terms'); const m = modal(`${logoHead(t.company)}${termsHtml(t.sections)}<button class="btn block" id="x" style="margin-top:10px">إغلاق</button>`); $('#x', m).onclick = () => m.remove(); }); };
+}
+
+// ---- تصفح الزوار قبل تسجيل الدخول ----
+function guestBar() {
+  $('#nav').innerHTML = ''; $('#bell').hidden = true;
+  return `<div class="card" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><b>سجّل دخولك للمزايدة والبيع</b><div class="mut">التصفح مفتوح للجميع</div></div><a class="btn gold sm" href="#/login">تسجيل الدخول</a></div>`;
+}
+async function guestRoute() {
+  const h = (location.hash || '#/').replace(/^#/, ''), [pathname] = h.split('?');
+  if (pathname === '/login') return loginView();
+  if (!cfg) cfg = await api('GET', '/config').catch(() => null);
+  let m;
+  try {
+    if ((m = pathname.match(/^\/a\/([\w-]+)$/))) return await guestAuction(m[1]);
+    return await guestHome();
+  } catch (e) { view.innerHTML = `${guestBar()}<div class="card err">${esc(e.message)}</div>`; }
+}
+let guestZone = '';
+async function guestHome() {
+  const d = await api('GET', `/public/auctions?zone=${encodeURIComponent(guestZone)}`);
+  view.innerHTML = `<div style="text-align:center;background:#fff;border-radius:var(--r);padding:10px 0 4px;margin-bottom:10px"><img src="/icons/logo.png" alt="Used" style="width:200px;max-width:65%;height:auto"></div>
+    ${guestBar()}<div class="hero"><h1>مزادات مباشرة الآن</h1><p>جديد ومستعمل. زايد، اربح، واستلم بحماية المنصة.</p></div>
+    <div class="card"><label>المدينة</label><select id="gz"><option value="">كل المدن</option>${(cfg?.zones || []).map((z) => `<option value="${z.id}" ${z.id === guestZone ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select></div>
+    ${d.items.length ? `<div class="grid">${d.items.map(acard).join('')}</div>` : '<div class="empty">لا توجد مزادات الآن في هذه المدينة.</div>'}`;
+  $('#gz').onchange = (e) => { guestZone = e.target.value; guestHome(); };
+}
+async function guestAuction(id) {
+  const a = await api('GET', `/public/auctions/${id}`); skew = a.server_now - Date.now();
+  view.innerHTML = `<a href="#/" class="mut">→ رجوع للمزادات</a>${guestBar()}
+    <div class="card"><div class="gal">${a.photos.map((p) => `<img src="${esc(p)}" alt="">`).join('')}</div>
+    <h2 style="margin:8px 0">${esc(a.title)}</h2>
+    <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
+    <p style="white-space:pre-wrap">${esc(a.description)}</p>
+    <div class="kv"><span>البائع</span><b>${esc(a.seller_name)}</b></div><div class="kv"><span>تقييم البائع</span><span>${ratingLine(a.seller_rating)}</span></div>
+    <div class="kv"><span>الشحن</span><b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b></div><div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div></div>
+    <div class="card"><div class="row"><div><div class="mut">${a.bids_count ? 'السعر الحالي' : 'يبدأ من'}</div><div class="big">${money(a.price)}</div></div>
+      <div style="text-align:left">${a.is_open ? `<span class="live" style="position:static;display:inline-flex;margin-bottom:6px"><i class="lamp"></i>مفتوح الآن</span><br><span class="timer" data-end="${a.end_at}"></span>` : '<span class="mut">انتهى المزاد</span>'}</div></div>
+      ${a.is_open ? '<a class="btn gold block" style="margin-top:10px" href="#/login">سجّل الدخول للمزايدة</a>' : ''}</div>
+    <div class="card"><h3 style="margin-bottom:6px">المزايدات</h3>${a.bids.length ? a.bids.map((b) => `<div class="bidrow ${b.rank === 1 ? 'lead' : ''}"><span>${b.rank === 1 ? '🏆 ' : ''}${esc(b.label)}</span><b>${money(b.amount)}</b></div>`).join('') : '<div class="mut">لا توجد مزايدات بعد.</div>'}</div>`;
 }
 
 // ---- بطاقة مزاد ----
@@ -720,7 +759,7 @@ async function boot() {
 }
 async function render() {
   timers.forEach(clearInterval); timers = [];
-  if (!token) return loginView();
+  if (!token) return guestRoute();
   if (!cfg || !me) await boot().catch(() => {});
   if (!me) return loginView();
   const h = (location.hash || '#/').replace(/^#/, ''), [pathname] = h.split('?');

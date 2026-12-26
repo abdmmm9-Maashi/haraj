@@ -552,3 +552,17 @@ test('تفعيل كل مدن المملكة', async () => {
   const u = await login('+966511111198', 'عراري');
   assert.equal((await ok('POST', '/api/me/location', { lat: 30.98, lng: 41.03 }, u.token)).zone.name, 'عرعر');
 });
+
+test('تصفح الزوار بدون تسجيل دخول: قراءة فقط وأسماء مخفية', async () => {
+  const list = await fetch(base + '/api/public/auctions').then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  assert.equal(list.status, 200); assert.ok(Array.isArray(list.items));
+  const none = await fetch(base + '/api/public/auctions/غير-موجود');
+  assert.equal(none.status, 404);
+  if (list.items.length) {
+    const d = await fetch(base + '/api/public/auctions/' + list.items[0].id).then((r) => r.json());
+    const txt = JSON.stringify(d);
+    assert.ok(!/phone|wallet|\+966/.test(txt), 'لا بيانات شخصية');
+    for (const b of d.bids) assert.ok(/\*\*\*$/.test(b.label), 'اسم المزايد مخفي');
+  }
+  assert.equal((await fetch(base + '/api/auctions?scope=home')).status, 401);
+});
