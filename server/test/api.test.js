@@ -566,3 +566,30 @@ test('تصفح الزوار بدون تسجيل دخول: قراءة فقط وأ
   }
   assert.equal((await fetch(base + '/api/auctions?scope=home')).status, 401);
 });
+
+test('Authentica في حراج: إرسال الرمز بالقالب، وحالة المزوّد في اللوحة', async () => {
+  const calls = []; const realFetch = globalThis.fetch;
+  const { createApp: mk } = await import('../src/app.js');
+  const a2 = await mk({ webDir: '/x', sqlitePath: ':memory:', secret: 's', adminPhone: '+966500000009', fixedOtp: '654321', log: false, sweepMs: 3600e3, apiLimitPerMin: 1e6, otpIpLimit: 1e6, smsProvider: 'authentica', authenticaKey: 'KEY', authenticaTemplate: '31' });
+  await new Promise((r) => a2.server.listen(0, r));
+  const b2 = `http://127.0.0.1:${a2.server.address().port}`;
+  globalThis.fetch = async (u, o) => {
+    const x = String(u);
+    if (x.endsWith('/send-otp')) { calls.push({ u: x, o }); return { ok: true, status: 200 }; }
+    if (x.endsWith('/api/v2/balance')) return { ok: true, status: 200, json: async () => ({ success: true, data: { balance: 88 } }) };
+    return realFetch(u, o);
+  };
+  const post = (url, body, tok) => realFetch(b2 + url, { method: 'POST', headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  try {
+    assert.equal((await post('/api/auth/otp', { phone: '0500000009', accept_terms: true })).status, 200);
+    assert.equal(calls[0].u, 'https://api.authentica.sa/api/v2/send-otp');
+    assert.equal(calls[0].o.headers['X-Authorization'], 'KEY');
+    assert.deepEqual(JSON.parse(calls[0].o.body), { method: 'sms', phone: '+966500000009', otp: '654321', template_id: 31 });
+    const tok = (await post('/api/auth/verify', { phone: '0500000009', code: '654321', name: 'مدير' })).token;
+    const st = await realFetch(b2 + '/api/admin/sms', { headers: { authorization: `Bearer ${tok}` } }).then((r) => r.json());
+    assert.equal(st.balance, 88); assert.equal(st.low, true); assert.equal(st.key_set, true); assert.ok(!JSON.stringify(st).includes('KEY'));
+    assert.equal((await post('/api/admin/sms', { alert_below: 50 }, tok)).alert_below, 50);
+    const st2 = await realFetch(b2 + '/api/admin/sms', { headers: { authorization: `Bearer ${tok}` } }).then((r) => r.json());
+    assert.equal(st2.low, false);
+  } finally { globalThis.fetch = realFetch; await a2.close(); }
+});

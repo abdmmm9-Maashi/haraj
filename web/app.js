@@ -601,9 +601,17 @@ async function sReport(p = 'day') {
   document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => sReport(b.dataset.p)));
 }
 async function sSettings() {
-  const d = await api('GET', '/admin/settings'); const s = d.settings;
+  const d = await api('GET', '/admin/settings'); const s = d.settings; const sms = await api('GET', '/admin/sms').catch(() => null);
   const F = [['package_fee', 'اشتراك خدمة المزاد (ر.س) — غير مستردّ'], ['package_days', 'مدة الاشتراك (أيام)'], ['bid_deposit', 'عربون كل مزايدة (ر.س) — يعود للخاسر ويُخصم من سعر الفائز'], ['default_suspend_days', 'إيقاف من فاز ولم يدفع عن المزايدة (أيام) — وعربونه يُصادَر'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['show_full_names', 'إظهار الأسماء الكاملة للمزايدين (1=نعم، 0=حرف واحد)'], ['reveal_at_close', 'إظهار بيانات المشتري/البائع بعد إغلاق المزاد (1=نعم، 0=بعد الدفع فقط)'], ['pay_stcpay', 'تفعيل STC Pay في الدفع الإلكتروني (1=نعم — بعد تفعيله في مُيسر)'], ['voucher_auto_activate', 'تفعيل بطاقة الشحن تلقائياً لحظة شحنها (1=نعم، 0=تحتاج تفعيلاً يدوياً قبل البيع)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
-  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2><div class="card"><h3>💼 العمولة والضريبة</h3>
+  const smsCard = !sms ? '' : `<div class="card"><h3>📨 رسائل التحقق (OTP)</h3>
+      ${sms.low ? `<div style="background:#fee2e2;color:#991b1b;border-radius:10px;padding:10px;margin:8px 0;font-weight:700">⚠️ رصيد الرسائل (${esc(String(sms.balance))}) أقل من ${esc(String(sms.alert_below))}. اشحنه من portal.authentica.sa قبل أن يتعذر دخول المستخدمين.</div>` : ''}
+      <div class="kv"><span>المزوّد</span><b>${esc(sms.name)}</b></div>
+      ${sms.site ? `<div class="kv"><span>الموقع</span><a href="${sms.site}" target="_blank" rel="noopener" dir="ltr">${esc(sms.site.replace('https://', ''))}</a></div><div class="kv"><span>لوحة حسابك (الدخول)</span><a href="${sms.dashboard}" target="_blank" rel="noopener" dir="ltr">${esc(sms.dashboard.replace('https://', ''))}</a></div><div class="kv"><span>رابط الربط (API)</span><span dir="ltr">${esc(sms.api.replace('https://', ''))}</span></div>` : ''}
+      ${sms.key_set === null ? '<p class="mut" style="color:#b91c1c">لا يوجد مزوّد رسائل حقيقي: لن تصل رموز الدخول للمستخدمين. اضبط SMS_PROVIDER=authentica في Render.</p>' : `<div class="kv"><span>مفتاح الربط</span><b>${sms.key_set ? 'مضبوط ✓' : 'غير مضبوط ✗'}</b></div>`}
+      ${sms.provider === 'authentica' ? `<div class="kv"><span>الرصيد المتبقي</span><b style="font-size:20px">${sms.balance !== null ? esc(String(sms.balance)) : '—'}</b></div>${sms.error ? `<p class="mut" style="color:#b91c1c">${esc(sms.error)}</p>` : ''}
+      <label>نبّهني عندما ينزل الرصيد عن (0 = إيقاف)</label><input id="sab" type="number" inputmode="numeric" value="${sms.alert_below}"><button class="btn sm" id="sabs" style="margin-top:6px">حفظ حد التنبيه</button>` : ''}
+      <p class="mut">اسم المستخدم والمفتاح ورقم القالب تُحفظ في Render ← Environment ولا تُكتب هنا حفاظاً على أمانها.</p></div>`;
+  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2>${smsCard}<div class="card"><h3>💼 العمولة والضريبة</h3>
     <label>عمولة المنصة على البيع</label><select data-k="commission_on"><option value="1" ${s.commission_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.commission_on ? '' : 'selected'}>مغلقة (بلا عمولة)</option></select>
     <label>نسبة العمولة (%)</label><input data-k="commission_pct" type="number" step="any" min="0" max="50" value="${s.commission_pct}">
     <label>ضريبة القيمة المضافة على رسوم المنصة</label><select data-k="vat_on"><option value="1" ${s.vat_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.vat_on ? '' : 'selected'}>مغلقة (بلا ضريبة)</option></select>
@@ -622,6 +630,7 @@ async function sSettings() {
   $('#botT').onclick = () => run(async () => { await api('POST', '/admin/bots', { enabled: !bots.enabled }); sSettings(); }, $('#botT'));
   $('#botD').onclick = () => { if (confirm('سيُوقَف البوتات وتُحذف حساباتها ومزايداتها وطلباتها. متأكد؟')) run(async () => { await api('POST', '/admin/bots/delete'); toast('حُذفت البوتات'); sSettings(); }); };
   $('#sv').onclick = () => run(async () => { const b = {}; document.querySelectorAll('[data-k]').forEach((i) => (b[i.dataset.k] = i.tagName === 'TEXTAREA' || ['bank_info', 'invoice_name', 'invoice_vat_no', 'invoice_address'].includes(i.dataset.k) ? i.value : Number(i.value))); await api('POST', '/admin/settings', b); cfg = await api('GET', '/config'); toast('حُفظت الإعدادات'); }, $('#sv'));
+  $('#sabs') && ($('#sabs').onclick = () => run(async () => { await api('POST', '/admin/sms', { alert_below: Number($('#sab').value) }); toast('تم حفظ حد التنبيه'); }, $('#sabs')));
   $('#zall').onclick = () => { if (confirm('سيُضاف ويُفعَّل كل مدن ومحافظات المملكة الرئيسية (نحو 90 مدينة)، ولا تتغير نطاقات المدن الموجودة. متابعة؟')) run(async () => { const r = await api('POST', '/admin/zones/saudi'); toast(`أُضيفت ${r.added} وفُعّلت ${r.activated} — الإجمالي ${r.total}`); sSettings(); }, $('#zall')); };
   $('#zadd').onclick = () => {
     const m = modal(`<h3>إضافة نطاق جديد</h3><label>اسم المدينة / النطاق</label><input id="zn" placeholder="مثال: نجران">

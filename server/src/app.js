@@ -85,6 +85,17 @@ export async function createApp(cfg) {
         body: JSON.stringify({ to: phone, text }),
       });
       if (!r.ok) throw new HttpError(502, 'تعذر إرسال الرسالة، حاول لاحقاً');
+    } else if (cfg.smsProvider === 'authentica') {
+      // Authentica: نرسل الرمز الذي ولّدناه نحن ونتحقق منه محلياً. نص الرسالة يحدده القالب (AUTHENTICA_TEMPLATE_ID) في بوابة Authentica
+      if (!cfg.authenticaKey) { console.error('[SMS:authentica] المفتاح AUTHENTICA_API_KEY غير مضبوط'); throw new HttpError(502, 'تعذر إرسال الرسالة، حاول لاحقاً'); }
+      const code = (String(text).match(/\d{6}/) || [])[0];
+      const body = { method: 'sms', phone, otp: code };
+      if (cfg.authenticaTemplate) body.template_id = Number(cfg.authenticaTemplate);
+      let r;
+      try {
+        r = await fetch('https://api.authentica.sa/api/v2/send-otp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'X-Authorization': cfg.authenticaKey }, body: JSON.stringify(body) });
+      } catch (e) { console.error('[SMS:authentica] تعذر الاتصال:', e.message); throw new HttpError(502, 'تعذر إرسال الرسالة، حاول لاحقاً'); }
+      if (!r.ok) { console.error(`[SMS:authentica] فشل الإرسال HTTP ${r.status}:`, (await r.text().catch(() => '')).slice(0, 500)); throw new HttpError(502, 'تعذر إرسال الرسالة، حاول لاحقاً'); }
     } else if (cfg.log) console.log(`[SMS:console] ${phone} -> ${text}`);
   }
 
@@ -1211,6 +1222,28 @@ export async function createApp(cfg) {
     return { settings: await S() };
   });
   // تفعيل مدن المملكة: يضيف الناقص ويفعّل الموقوف (ولا يغيّر نطاق المدن الموجودة)
+  // حالة مزوّد الرسائل (OTP) والرصيد. المفتاح لا يُعرض ولا يُحفظ هنا، مكانه أسرار الخادم فقط.
+  route('GET', '/api/admin/sms', true, async ({ user }) => {
+    if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
+    const prov = cfg.smsProvider || 'console', au = prov === 'authentica';
+    const out = { provider: prov, name: au ? 'Authentica (أوثنتيكا)' : prov === 'http' ? 'مزوّد عبر رابط (http)' : 'لا يوجد مزوّد (وضع تجريبي)', site: au ? 'https://authentica.sa' : '', dashboard: au ? 'https://portal.authentica.sa' : '', api: au ? 'https://api.authentica.sa' : '', key_set: au ? !!cfg.authenticaKey : null, template: au ? (cfg.authenticaTemplate || '') : '', balance: null, error: null, alert_below: Number((await db.get("SELECT value FROM settings WHERE key='sms_alert_below'"))?.value ?? 100) };
+    if (au && cfg.authenticaKey) {
+      try {
+        const r = await fetch('https://api.authentica.sa/api/v2/balance', { headers: { accept: 'application/json', 'X-Authorization': cfg.authenticaKey }, signal: AbortSignal.timeout(10000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) out.error = `رفض المزوّد الطلب (HTTP ${r.status})`;
+        else { const b = j?.data?.balance ?? j?.balance; if (b === undefined || b === null) out.error = 'وصل رد من المزوّد لكن بدون رقم رصيد'; else out.balance = Number(b); }
+      } catch (e) { out.error = 'تعذر الاتصال بالمزوّد'; }
+    }
+    out.low = out.balance !== null && out.alert_below > 0 && out.balance < out.alert_below;
+    return out;
+  });
+  route('POST', '/api/admin/sms', true, async ({ user, body }) => {
+    if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
+    const v = U.int(body.alert_below, 0, 100000, 'حد التنبيه (0 = بلا تنبيه)');
+    await setSetting('sms_alert_below', v);
+    return { alert_below: v };
+  });
   route('POST', '/api/admin/zones/saudi', true, async ({ user }) => {
     if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
     let added = 0, activated = 0;
