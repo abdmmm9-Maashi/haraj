@@ -193,7 +193,7 @@ async function guestAuction(id) {
 function acard(a) {
   const live = a.is_open ? `<span class="live"><i class="lamp"></i>مفتوح الآن</span>` : a.status === 'sold' ? '<span class="sold">تم البيع</span>' : '<span class="sold" style="background:#777">انتهى</span>';
   return `<a class="ac ${a.is_open ? '' : 'closed'}" href="#/a/${a.id}"><div class="ph" style="background-image:url('${esc(a.photo || '')}')"></div>${live}
-    <span class="tag">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span>
+    <span class="tag">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span>${a.scope === 'all' ? '<span class="tag" style="top:auto;bottom:70px">🇸🇦 كل المدن</span>' : ''}
     <div class="bd"><div class="t">${esc(a.title)}</div><div class="pr">${money(a.final_price || a.price)}</div>
     <div class="mt"><span>${a.bids_count} مزايدة</span>${a.is_open ? `<span data-end="${a.end_at}"></span>` : `<span>${esc(a.zone_name)}</span>`}</div></div></a>`;
 }
@@ -288,13 +288,14 @@ async function sell() {
     <div><label>الحالة</label><select id="cn"><option value="used">مستعمل</option><option value="new">جديد</option></select></div></div>
     <label>سعر بداية المزاد (ر.س) — هو أقل سعر</label><input id="p" type="number" inputmode="numeric" min="1">
     <label>مدة المزاد (دقيقة) من ${cfg.min_minutes} إلى ${cfg.max_minutes}</label><input id="m" type="number" inputmode="numeric" value="${cfg.default_minutes}" min="${cfg.min_minutes}" max="${cfg.max_minutes}">
+    <label>من يشاهد المزاد؟</label><select id="au"><option value="city">📍 أهل مدينتي فقط (${esc(me.zone.name)})</option><option value="all">🇸🇦 جميع مدن المملكة</option></select>
     <label>الشحن على</label><select id="sh"><option value="buyer">المشتري</option><option value="seller">البائع (أنا)</option></select>
     <label>الصور (حتى 5)</label><div class="photos" id="ph"></div><div class="err" id="e"></div>
     <button class="btn gold block" id="pub" style="margin-top:12px">نشر المزاد</button></div>`;
   const paintPh = () => { $('#ph').innerHTML = photos.map((u) => `<div class="pp" style="background-image:url('${u}')"></div>`).join('') + (photos.length < 5 ? '<div class="pp add" id="addph">+</div>' : ''); $('#addph') && ($('#addph').onclick = () => run(async () => { photos.push(await pickImage('public')); paintPh(); })); };
   paintPh();
   $('#pub').onclick = () => run(async () => {
-    const r = await api('POST', '/auctions', { title: $('#t').value, description: $('#d').value, category_id: $('#c').value, condition: $('#cn').value, start_price: Number($('#p').value), duration_min: Number($('#m').value), shipping_by: $('#sh').value, photos });
+    const r = await api('POST', '/auctions', { title: $('#t').value, description: $('#d').value, category_id: $('#c').value, condition: $('#cn').value, start_price: Number($('#p').value), duration_min: Number($('#m').value), audience: $('#au').value, shipping_by: $('#sh').value, photos });
     toast('نُشر مزادك'); location.hash = `#/a/${r.id}`;
   }, $('#pub'));
 }

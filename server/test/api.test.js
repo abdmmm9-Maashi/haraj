@@ -593,3 +593,19 @@ test('Authentica في حراج: إرسال الرمز بالقالب، وحال�
     assert.equal(st2.low, false);
   } finally { globalThis.fetch = realFetch; await a2.close(); }
 });
+
+test('نطاق المشاهدة: مدينتي فقط أو جميع مدن المملكة', async () => {
+  const ph = [await upload(seller, 'public')];
+  const mk = (title, audience) => ok('POST', '/api/auctions', { title, description: 'وصف تجريبي للسلعة هنا', category_id: 'electronics', start_price: 100, duration_min: 10, photos: ph, shipping_by: 'buyer', condition: 'used', ...(audience ? { audience } : {}) }, seller.token);
+  const city = await mk('مزاد مدينة فقط', undefined), all = await mk('مزاد كل المدن', 'all');
+  const ids = async (tok) => (await ok('GET', '/api/auctions?scope=home', null, tok)).items.map((x) => x.id);
+  const rd = await ids(b3.token);   // مستخدم في الرياض
+  assert.ok(rd.includes(all.id), 'يرى مزاد كل المدن'); assert.ok(!rd.includes(city.id), 'لا يرى مزاد مدينة أخرى');
+  const kh = await ids(b1.token);   // نفس مدينة البائع
+  assert.ok(kh.includes(all.id) && kh.includes(city.id));
+  assert.equal((await call('GET', '/api/auctions/' + city.id, null, b3.token)).http, 403);
+  const d = await ok('GET', '/api/auctions/' + all.id, null, b3.token); assert.equal(d.scope, 'all');
+  const nz = await login('+966511111199', 'بلا موقع');   // لا موقع له
+  const r = await ok('GET', '/api/auctions?scope=home', null, nz.token);
+  assert.equal(r.need_location, true); assert.ok(r.items.some((x) => x.id === all.id) && !r.items.some((x) => x.id === city.id));
+});

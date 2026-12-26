@@ -593,19 +593,18 @@ export async function createApp(cfg) {
     return {
       id: a.id, title: a.title, condition: a.condition, photo: photosOf(a)[0] || null, start_price: a.start_price, price: a.current_price,
       bids_count: a.bids_count, end_at: a.end_at, is_open: open, status: open ? 'open' : a.status === 'open' ? 'closing' : a.status,
-      final_price: a.final_price, zone_name: a.zone_name, category_name: a.category_name,
+      final_price: a.final_price, scope: a.scope || 'city', zone_name: a.zone_name, category_name: a.category_name,
     };
   }
   const AUC_SELECT = 'SELECT a.*, z.name AS zone_name, c.name AS category_name FROM auctions a JOIN zones z ON z.id=a.zone_id LEFT JOIN categories c ON c.id=a.category_id';
-  const canSee = (u, a) => isStaff(u) || a.seller_id === u.id || (u.zone_id && u.zone_id === a.zone_id);
+  const canSee = (u, a) => isStaff(u) || a.seller_id === u.id || a.scope === 'all' || (u.zone_id && u.zone_id === a.zone_id);
 
   route('GET', '/api/auctions', true, async ({ user, query }) => {
     const scope = query.scope || 'home';
     const q = String(query.q || '').trim().slice(0, 40);
-    const zoneWhere = isStaff(user) ? '' : ' AND a.zone_id=?', zp = isStaff(user) ? [] : [user.zone_id || '-'];
+    const zoneWhere = isStaff(user) ? '' : user.zone_id ? " AND (a.zone_id=? OR a.scope='all')" : " AND a.scope='all'", zp = isStaff(user) || !user.zone_id ? [] : [user.zone_id];
     const qWhere = q ? ' AND a.title LIKE ?' : '', qp = q ? [`%${q}%`] : [];
     const needLoc = !isStaff(user) && !user.zone_id && !['mine_selling', 'mine_bidding'].includes(scope);
-    if (needLoc) return { need_location: true, items: [] };
     let rows;
     if (scope === 'home') {
       const open = await db.all(`${AUC_SELECT} WHERE a.status='open' AND a.end_at>?${zoneWhere}${qWhere} ORDER BY a.end_at ASC LIMIT 60`, [now(), ...zp, ...qp]);
@@ -621,7 +620,7 @@ export async function createApp(cfg) {
     } else if (scope === 'mine_bidding') {
       rows = await db.all(`${AUC_SELECT} WHERE a.id IN (SELECT auction_id FROM entries WHERE user_id=?) ORDER BY a.end_at DESC LIMIT 100`, [user.id]);
     } else throw new HttpError(400, 'نطاق غير صحيح');
-    return { items: rows.map(auctionCard) };
+    return { items: rows.map(auctionCard), ...(needLoc ? { need_location: true } : {}) };
   });
 
   // ---- عرض عام للزوار (بدون تسجيل دخول): قراءة فقط، بلا بيانات شخصية ----
@@ -702,9 +701,9 @@ export async function createApp(cfg) {
     if (open.n >= 20) throw new HttpError(400, 'وصلت للحد الأعلى من المزادات المفتوحة');
     const id = uid(), t = now();
     await db.run(
-      `INSERT INTO auctions (id,seller_id,zone_id,category_id,title,description,condition,photos,start_price,current_price,min_increment,duration_min,start_at,end_at,shipping_by,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [id, user.id, fresh.zone_id, cat.id, title, description, condition, JSON.stringify(photos), start_price, start_price, s.min_increment, duration, t, t + duration * 60e3, shipping_by, t]);
+      `INSERT INTO auctions (id,seller_id,zone_id,category_id,title,description,condition,photos,start_price,current_price,min_increment,duration_min,start_at,end_at,shipping_by,scope,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [id, user.id, fresh.zone_id, cat.id, title, description, condition, JSON.stringify(photos), start_price, start_price, s.min_increment, duration, t, t + duration * 60e3, shipping_by, body.audience === 'all' ? 'all' : 'city', t]);
     await recordDevice(user.id, ip, req.headers['x-device']);
     return { id };
   });
