@@ -18,6 +18,7 @@ export async function seed(db, cfg) {
   if (!(await db.get('SELECT 1 AS x FROM categories LIMIT 1'))) {
     for (const [i, c] of CATEGORIES.entries()) await db.run('INSERT INTO categories (id,name,icon,sort) VALUES (?,?,?,?)', [...c, i]);
   }
+  if (!(await db.get("SELECT 1 AS x FROM categories WHERE id='digital'"))) await db.run("INSERT INTO categories (id,name,icon,sort) VALUES ('digital','منتج رقمي (بطاقات شحن / اشتراكات)','💳',99)");
   if (!(await db.get('SELECT 1 AS x FROM zones LIMIT 1'))) {
     for (const z of ZONES) await db.run('INSERT INTO zones (id,name,lat,lng,radius_km) VALUES (?,?,?,?,?)', z);
   }

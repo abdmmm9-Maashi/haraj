@@ -609,3 +609,53 @@ test('نطاق المشاهدة: مدينتي فقط أو جميع مدن الم
   const r = await ok('GET', '/api/auctions?scope=home', null, nz.token);
   assert.equal(r.need_location, true); assert.ok(r.items.some((x) => x.id === all.id) && !r.items.some((x) => x.id === city.id));
 });
+
+test('عروض البيع المباشر والخصم والشحن والمنتج الرقمي', async () => {
+  const ph = [await upload(seller, 'public')];
+  const base0 = { title: 'جوال للبيع بسعر ثابت', description: 'جوال بحالة ممتازة للبيع', category_id: 'electronics', condition: 'used', photos: ph };
+  // شحن بمبلغ يتطلب بيانات الشركة
+  assert.equal((await call('POST', '/api/auctions', { ...base0, kind: 'fixed', list_price: 1000, ship_mode: 'paid', ship_fee: 30 }, seller.token)).http, 400);
+  assert.equal((await call('POST', '/api/auctions', { ...base0, kind: 'fixed', list_price: 1000, ship_mode: 'paid', ship_fee: 30, carrier_name: 'سمسا', carrier_phone: '920000000', ship_days: 9 }, seller.token)).http, 400);
+  assert.equal((await call('POST', '/api/auctions', { ...base0, kind: 'fixed', list_price: 1000, disc_type: 'pct', disc_value: 95, ship_mode: 'free' }, seller.token)).http, 400);
+  const f = await ok('POST', '/api/auctions', { ...base0, kind: 'fixed', list_price: 1000, disc_type: 'pct', disc_value: 20, ship_mode: 'paid', ship_fee: 30, carrier_name: 'سمسا', carrier_phone: '920000000', ship_days: 3 }, seller.token);
+  const card = (await ok('GET', '/api/auctions?scope=home', null, b1.token)).items.find((x) => x.id === f.id);
+  assert.equal(card.kind, 'fixed'); assert.equal(card.list_price, 1000); assert.equal(card.price, 800); assert.equal(card.ship_fee, 30);
+  const det = await ok('GET', '/api/auctions/' + f.id, null, b1.token); assert.equal(det.carrier_name, 'سمسا'); assert.equal(det.ship_days, 3);
+  // لا مزايدة على عرض بيع
+  assert.equal((await call('POST', `/api/auctions/${f.id}/enter`, { accept_shipping: true }, b1.token)).http, 400);
+  // الشراء
+  assert.equal((await call('POST', `/api/auctions/${f.id}/buy`, {}, b1.token)).http, 400, 'يجب قبول الشحن');
+  assert.equal((await call('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true }, seller.token)).http, 400, 'لا يشتري عرضه');
+  const bought = await ok('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true }, b1.token);
+  assert.equal((await call('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true }, b2.token)).http, 400, 'بيع مرة واحدة');
+  const o = await ok('GET', '/api/orders/' + bought.order_id, null, b1.token);
+  assert.equal(o.price, 800); assert.equal(o.ship_fee, 30); assert.equal(o.due, 830); assert.equal(o.status, 'pending_payment');
+  const os = await ok('GET', '/api/orders/' + bought.order_id, null, seller.token);
+  assert.equal(os.payout, 800 - Math.round(800 * (await ok('GET', '/api/config')).commission_pct / 100) + 30);
+  // خصم بمبلغ + منتج رقمي بلا بيانات شحن
+  const g = await ok('POST', '/api/auctions', { ...base0, category_id: 'digital', kind: 'fixed', list_price: 100, disc_type: 'amount', disc_value: 15 }, seller.token);
+  const dg = await ok('GET', '/api/auctions/' + g.id, null, b2.token); assert.equal(dg.price, 85); assert.equal(dg.ship_mode, 'none');
+  assert.ok((await ok('GET', '/api/config')).categories.some((c) => c.id === 'digital'));
+  // الزائر يرى العرض
+  const pub = await fetch(base + '/api/public/auctions/' + g.id).then((r) => r.json()); assert.equal(pub.kind, 'fixed'); assert.ok(!('carrier_phone' in pub));
+});
+
+test('الكمية المتوفرة: تنقص مع الشراء وتُقفل عند النفاد وتعود عند عدم الدفع', async () => {
+  const ph = [await upload(seller, 'public')];
+  const f = await ok('POST', '/api/auctions', { title: 'حافظة جوال فاخرة', description: 'حافظة جوال بجودة عالية', category_id: 'electronics', condition: 'new', photos: ph, kind: 'fixed', list_price: 50, qty: 5, ship_mode: 'free' }, seller.token);
+  const q = async (tok) => (await ok('GET', '/api/auctions/' + f.id, null, tok)).qty_left;
+  assert.equal(await q(b1.token), 5);
+  assert.equal((await call('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true, qty: 6 }, b1.token)).http, 400, 'أكثر من المتوفر');
+  const o1 = await ok('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true, qty: 2 }, b1.token);
+  assert.equal(await q(b1.token), 3);
+  const ord = await ok('GET', '/api/orders/' + o1.order_id, null, b1.token); assert.equal(ord.qty, 2); assert.equal(ord.price, 100); assert.equal(ord.due, 100);
+  const o2 = await ok('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true, qty: 3 }, b2.token);
+  const d = await ok('GET', '/api/auctions/' + f.id, null, b1.token);
+  assert.equal(d.qty_left, 0); assert.equal(d.status, 'sold'); assert.equal(d.my_orders.length, 1);
+  assert.equal((await call('POST', `/api/auctions/${f.id}/buy`, { accept_shipping: true, qty: 1 }, b1.token)).http, 400, 'نفدت');
+  // عدم دفع الطلب الثاني يعيد كميته ويفتح الإعلان
+  await app.db.run('UPDATE orders SET pay_due_at=? WHERE id=?', [Date.now() - 1000, o2.order_id]);
+  await app.closeExpired();
+  const d2 = await ok('GET', '/api/auctions/' + f.id, null, b1.token);
+  assert.equal(d2.qty_left, 3); assert.equal(d2.status, 'open');
+});

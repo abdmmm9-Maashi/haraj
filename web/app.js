@@ -176,26 +176,34 @@ async function guestHome() {
 }
 async function guestAuction(id) {
   const a = await api('GET', `/public/auctions/${id}`); skew = a.server_now - Date.now();
+  const fx = a.kind === 'fixed';
   view.innerHTML = `<a href="#/" class="mut">→ رجوع للمزادات</a>${guestBar()}
     <div class="card"><div class="gal">${a.photos.map((p) => `<img src="${esc(p)}" alt="">`).join('')}</div>
     <h2 style="margin:8px 0">${esc(a.title)}</h2>
-    <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
+    <span class="pill">${fx ? '🏷️ عرض بيع' : '🔨 مزاد'}</span> <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
     <p style="white-space:pre-wrap">${esc(a.description)}</p>
     <div class="kv"><span>البائع</span><b>${esc(a.seller_name)}</b></div><div class="kv"><span>تقييم البائع</span><span>${ratingLine(a.seller_rating)}</span></div>
-    <div class="kv"><span>الشحن</span><b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b></div><div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div></div>
-    <div class="card"><div class="row"><div><div class="mut">${a.bids_count ? 'السعر الحالي' : 'يبدأ من'}</div><div class="big">${money(a.price)}</div></div>
-      <div style="text-align:left">${a.is_open ? `<span class="live" style="position:static;display:inline-flex;margin-bottom:6px"><i class="lamp"></i>مفتوح الآن</span><br><span class="timer" data-end="${a.end_at}"></span>` : '<span class="mut">انتهى المزاد</span>'}</div></div>
-      ${a.is_open ? '<a class="btn gold block" style="margin-top:10px" href="#/login">سجّل الدخول للمزايدة</a>' : ''}</div>
-    <div class="card"><h3 style="margin-bottom:6px">المزايدات</h3>${a.bids.length ? a.bids.map((b) => `<div class="bidrow ${b.rank === 1 ? 'lead' : ''}"><span>${b.rank === 1 ? '🏆 ' : ''}${esc(b.label)}</span><b>${money(b.amount)}</b></div>`).join('') : '<div class="mut">لا توجد مزايدات بعد.</div>'}</div>`;
+    <div class="kv"><span>الشحن</span><b>${shipDetail(a)}</b></div>${fx ? '' : `<div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div>`}</div>
+    <div class="card"><div class="row"><div><div class="mut">${fx ? 'السعر' : a.bids_count ? 'السعر الحالي' : 'يبدأ من'}</div><div class="big">${priceHtml(a)}</div></div>
+      <div style="text-align:left">${a.is_open ? (fx ? '<span class="live" style="position:static;display:inline-flex"><i class="lamp"></i>متاح للشراء</span>' : `<span class="live" style="position:static;display:inline-flex;margin-bottom:6px"><i class="lamp"></i>مفتوح الآن</span><br><span class="timer" data-end="${a.end_at}"></span>`) : '<span class="mut">انتهى</span>'}</div></div>
+      ${a.is_open ? `<a class="btn gold block" style="margin-top:10px" href="#/login">${fx ? 'سجّل الدخول للشراء' : 'سجّل الدخول للمزايدة'}</a>` : ''}</div>
+    ${fx ? '' : `<div class="card"><h3 style="margin-bottom:6px">المزايدات</h3>${a.bids.length ? a.bids.map((b) => `<div class="bidrow ${b.rank === 1 ? 'lead' : ''}"><span>${b.rank === 1 ? '🏆 ' : ''}${esc(b.label)}</span><b>${money(b.amount)}</b></div>`).join('') : '<div class="mut">لا توجد مزايدات بعد.</div>'}</div>`}`;
 }
 
 // ---- بطاقة مزاد ----
+const shipLine = (a) => (a.ship_mode === 'free' ? '🚚 شحن مجاني' : a.ship_mode === 'paid' ? `🚚 شحن ${money(a.ship_fee)}` : a.ship_mode === 'none' ? '💳 منتج رقمي' : '');
+const priceHtml = (a) => (a.kind === 'fixed' && a.list_price && a.list_price > (a.final_price || a.price)
+  ? `<s style="color:#888;font-size:.78em;font-weight:500">${money(a.list_price)}</s><br><span style="color:#d00;font-weight:800">${money(a.final_price || a.price)}</span>` : money(a.final_price || a.price));
+const shipDetail = (a) => (a.ship_mode === 'free' ? 'مجاني (على البائع)' : a.ship_mode === 'paid' ? `${money(a.ship_fee)} على المشتري${a.carrier_name ? ' — ' + esc(a.carrier_name) : ''}${a.carrier_phone ? ' — ' + esc(a.carrier_phone) : ''}${a.ship_days ? ` — خلال ${a.ship_days} أيام` : ''}` : a.ship_mode === 'none' ? 'منتج رقمي — يُسلَّم عبر الرسائل' : (a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'));
 function acard(a) {
-  const live = a.is_open ? `<span class="live"><i class="lamp"></i>مفتوح الآن</span>` : a.status === 'sold' ? '<span class="sold">تم البيع</span>' : '<span class="sold" style="background:#777">انتهى</span>';
+  const fx = a.kind === 'fixed';
+  const live = a.is_open ? `<span class="live"><i class="lamp"></i>${fx ? 'متاح للشراء' : 'مفتوح الآن'}</span>` : a.status === 'sold' ? '<span class="sold">تم البيع</span>' : '<span class="sold" style="background:#777">انتهى</span>';
+  const disc = fx && a.disc_type ? `<span style="display:inline-block;background:#d00;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700;margin-bottom:3px">خصم ${a.disc_type === 'pct' ? a.disc_value + '%' : money(a.disc_value)}</span>` : '';
+  const cond = a.condition === 'new' ? 'جديد' : 'مستعمل';
   return `<a class="ac ${a.is_open ? '' : 'closed'}" href="#/a/${a.id}"><div class="ph" style="background-image:url('${esc(a.photo || '')}')"></div>${live}
-    <span class="tag">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span>${a.scope === 'all' ? '<span class="tag" style="top:auto;bottom:70px">🇸🇦 كل المدن</span>' : ''}
-    <div class="bd"><div class="t">${esc(a.title)}</div><div class="pr">${money(a.final_price || a.price)}</div>
-    <div class="mt"><span>${a.bids_count} مزايدة</span>${a.is_open ? `<span data-end="${a.end_at}"></span>` : `<span>${esc(a.zone_name)}</span>`}</div></div></a>`;
+    <span class="tag">${fx ? '🏷️ عرض' : '🔨 مزاد'}</span>${a.scope === 'all' ? '<span class="tag" style="top:auto;bottom:70px">🇸🇦 كل المدن</span>' : ''}
+    <div class="bd">${disc}<div class="t">${esc(a.title)}</div><div class="pr">${priceHtml(a)}</div>
+    <div class="mt">${fx ? `<span>${shipLine(a) || cond}</span><span>${a.qty > 1 && a.is_open ? `<b style="color:#b45309">المتوفر ${a.qty_left}</b> · ` : ''}${cond} · ${esc(a.zone_name)}</span>` : `<span>${a.bids_count} مزايدة · ${cond}</span>${a.is_open ? `<span data-end="${a.end_at}"></span>` : `<span>${esc(a.zone_name)}</span>`}`}</div></div></a>`;
 }
 async function locate() {
   if (!navigator.geolocation) return toast('المتصفح لا يدعم تحديد الموقع');
@@ -226,14 +234,37 @@ async function auctionPage(id) {
   let sig = '';
   view.innerHTML = `<div class="card"><div class="gal">${a.photos.map((p) => `<img src="${esc(p)}" alt="">`).join('')}</div>
     <div class="row" style="margin-bottom:6px"><h2 style="flex:3">${esc(a.title)}</h2></div>
-    <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
+    <span class="pill">${a.kind === 'fixed' ? '🏷️ عرض بيع' : '🔨 مزاد'}</span> <span class="pill">${a.condition === 'new' ? 'جديد' : 'مستعمل'}</span> <span class="pill">${esc(a.category_name || '')}</span> <span class="pill">📍 ${esc(a.zone_name)}</span>
     <p style="white-space:pre-wrap">${esc(a.description)}</p>
     <div class="kv"><span>البائع</span><b>${esc(a.seller_name)}</b></div><div class="kv"><span>تقييم البائع</span><span>${ratingLine(a.seller_rating)}</span></div>
-    <div class="kv"><span>الشحن</span><b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b></div>
-    <div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div></div>
+    <div class="kv"><span>الشحن</span><b>${shipDetail(a)}</b></div>
+    ${a.kind === 'fixed' ? '' : `<div class="kv"><span>سعر البداية</span><b>${money(a.start_price)}</b></div>`}</div>
     <div class="card" id="live"></div><div class="card" id="act"></div><div class="card"><h3 style="margin-bottom:6px">المزايدات</h3><div id="bids"></div></div>
     <p style="text-align:center"><a href="#" id="rep" class="mut">🚩 الإبلاغ عن مزاد وهمي أو مخالف</a></p>`;
+  const paintFixed = () => {
+    $('#bids').parentElement.hidden = true; $('#rep') && 0;
+    const sold = a.status === 'sold';
+    $('#live').innerHTML = `<div class="mut">${sold ? 'نفدت الكمية — بيع بسعر' : 'السعر للقطعة'}</div><div class="big">${priceHtml(a)}</div>${a.qty > 1 ? `<div style="margin-top:6px"><span class="pill" style="background:#fef3c7;color:#92400e">المتوفر: ${a.qty_left} من ${a.qty}</span></div>` : ''}${a.disc_type ? `<span class="pill" style="background:#fee2e2;color:#b91c1c">خصم ${a.disc_type === 'pct' ? a.disc_value + '%' : money(a.disc_value)}</span>` : ''}${a.ship_mode === 'paid' ? `<div class="mut" style="margin-top:6px">+ شحن ${money(a.ship_fee)}</div>` : ''}`;
+    let h;
+    const mo = (a.my_orders || []).map((x) => `<a class="btn line sm" style="margin:4px 0;display:block" href="#/o/${x.id}">طلب × ${x.qty} — ${money(x.price)} (${ST[x.status] || x.status})</a>`).join('');
+    if (a.is_seller) h = `<div class="mut">هذا عرضك.${a.qty > 1 ? ` بِيع ${a.qty - a.qty_left} من ${a.qty}.` : ''}</div>${a.status === 'open' ? `<button class="btn red sm" id="cx">${a.qty > a.qty_left ? 'إيقاف بقية الكمية' : 'إلغاء العرض'}</button>` : ''}${mo ? `<div style="margin-top:8px"><b>الطلبات:</b>${mo}</div>` : ''}`;
+    else if (sold) h = `<div class="mut" style="text-align:center">${a.my_orders?.length ? '' : 'نفدت الكمية'}</div>${mo}`;
+    else if (a.status !== 'open') h = '<div class="mut" style="text-align:center">هذا العرض غير متاح</div>';
+    else if (me.bid_ban_until) h = `<div class="err" style="text-align:center">أنت موقوف حتى ${day(me.bid_ban_until)} بسبب عدم دفع طلب سابق.</div>`;
+    else h = `${a.qty_left > 1 ? `<label>الكمية المطلوبة</label><input id="bq" type="number" inputmode="numeric" min="1" max="${a.qty_left}" value="1">` : ''}<button class="btn gold block" id="buy" style="margin-top:8px">اشترِ الآن</button><p class="mut" style="text-align:center">تدفع للمنصة أولاً، ويصل مبلغ البائع بعد استلامك السلعة.</p>${mo ? `<div><b>طلباتك السابقة:</b>${mo}</div>` : ''}`;
+    if (h.includes('id="buy"') === false && mo && !a.is_seller && !sold) h += mo;
+    $('#act').innerHTML = h;
+    $('#cx') && ($('#cx').onclick = () => run(async () => { await api('POST', `/auctions/${id}/cancel`); location.hash = '#/my'; }));
+    $('#buy') && ($('#buy').onclick = () => {
+      const q = Math.max(1, Math.min(a.qty_left, Number($('#bq')?.value || 1)));
+      const m = modal(`<h3>تأكيد الشراء</h3><p><b>${esc(a.title)}</b>${q > 1 ? ` × ${q}` : ''}</p><p>السعر: <b>${money(a.price * q)}</b><br>الشحن: <b>${shipDetail(a)}</b><br>المطلوب دفعه: <b>${money(a.price * q + (a.ship_mode === 'paid' ? a.ship_fee : 0))}</b></p>
+        <p class="mut">بالموافقة تلتزم بدفع المبلغ للمنصة خلال المهلة، وعدم الدفع يعرّضك لمخالفة وإيقاف مؤقت.</p><div class="row"><button class="btn" id="yes">موافق وإتمام الطلب</button><button class="btn line" id="no">إلغاء</button></div>`);
+      $('#no', m).onclick = () => m.remove();
+      $('#yes', m).onclick = () => run(async () => { try { const r = await api('POST', `/auctions/${id}/buy`, { accept_shipping: true, qty: q }); m.remove(); toast('تم الطلب، أكمل الدفع'); location.hash = `#/o/${r.order_id}`; } catch (e) { m.remove(); toast(e.message); if (/توثيق/.test(e.message)) setTimeout(() => (location.hash = '#/profile'), 1200); } }, $('#yes', m));
+    });
+  };
   const paint = () => {
+    if (a.kind === 'fixed') return paintFixed();
     const open = a.is_open;
     $('#live').innerHTML = `<div class="row"><div><div class="mut">${a.bids_count ? 'السعر الحالي' : 'يبدأ من'}</div><div class="big">${money(a.price)}</div></div>
       <div style="text-align:left">${open ? `<span class="live" style="position:static;display:inline-flex;margin-bottom:6px"><i class="lamp"></i>مفتوح الآن</span><br><span class="timer" data-end="${a.end_at}"></span>` : `<span class="pill ${a.status === 'sold' ? 'r' : ''}">${a.status === 'sold' ? 'تم البيع' : a.status === 'no_sale' ? 'انتهى بلا مزايدات' : 'مغلق'}</span>`}</div></div>`;
@@ -259,7 +290,7 @@ async function auctionPage(id) {
       a = await api('POST', `/auctions/${id}/bid`, { amount: Number($('#amt').value) }); skew = a.server_now - Date.now(); toast('تمت مزايدتك ✔'); sig = ''; paint();
     }, $('#bid')));
     $('#enter') && ($('#enter').onclick = () => {
-      const m = modal(`<h3>شروط الدخول</h3><p>الشحن في هذا المزاد <b>${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}</b>.</p>
+      const m = modal(`<h3>شروط الدخول</h3><p>الشحن في هذا المزاد: <b>${shipDetail(a)}</b>.</p>
         <p class="mut">${a.has_package ? 'اشتراكك فعّال.' : `سيُخصم اشتراك خدمة المزاد ${money(a.package_fee)} من محفظتك لمدة ${a.package_days} يوماً (غير مستردّ)، ويتجدد تلقائياً ويمكنك إيقاف التجديد من حسابك.`}<br>مع كل مزايدة يُحجز عربون ${money(a.bid_deposit)}: يعود إليك إن لم تفز، ويُخصم من سعر السلعة إن فزت. إن ثبت عليك المزاد فعليك الدفع خلال ${cfg.pay_hours} ساعة.</p>
         <div class="row"><button class="btn" id="yes">موافق</button><button class="btn line" id="no">لا أوافق</button></div>`);
       $('#no', m).onclick = () => m.remove();
@@ -281,22 +312,49 @@ async function sell() {
   if (!me.iban) return (view.innerHTML = '<div class="card"><h2>الآيبان مطلوب</h2><p>أضف رقم الآيبان لاستلام قيمة مبيعاتك.</p><a class="btn block" href="#/profile">إضافة الآيبان</a></div>');
   if (!me.zone) return (view.innerHTML = '<div class="card"><h2>فعّل موقعك</h2><p>يُعرض مزادك لأهل مدينتك داخل النطاق.</p><button class="btn block" id="loc">📍 تحديد موقعي</button></div>', ($('#loc').onclick = locate));
   const photos = [];
-  view.innerHTML = `<h2 style="margin-bottom:10px">🔨 عرض سلعة للمزاد</h2><div class="card">
+  view.innerHTML = `<h2 style="margin-bottom:10px">🔨 عرض سلعة (مزاد أو بيع مباشر)</h2><div class="card">
     <label>عنوان السلعة</label><input id="t" maxlength="80" placeholder="مثال: شاشة تلفزيون 55 بوصة">
     <label>الوصف والحالة</label><textarea id="d" rows="4" maxlength="1500" placeholder="اذكر الحالة والعيوب إن وجدت"></textarea>
     <div class="grid"><div><label>التصنيف</label><select id="c">${cfg.categories.map((c) => `<option value="${c.id}">${c.icon} ${c.name}</option>`).join('')}</select></div>
     <div><label>الحالة</label><select id="cn"><option value="used">مستعمل</option><option value="new">جديد</option></select></div></div>
-    <label>سعر بداية المزاد (ر.س) — هو أقل سعر</label><input id="p" type="number" inputmode="numeric" min="1">
-    <label>مدة المزاد (دقيقة) من ${cfg.min_minutes} إلى ${cfg.max_minutes}</label><input id="m" type="number" inputmode="numeric" value="${cfg.default_minutes}" min="${cfg.min_minutes}" max="${cfg.max_minutes}">
-    <label>من يشاهد المزاد؟</label><select id="au"><option value="city">📍 أهل مدينتي فقط (${esc(me.zone.name)})</option><option value="all">🇸🇦 جميع مدن المملكة</option></select>
-    <label>الشحن على</label><select id="sh"><option value="buyer">المشتري</option><option value="seller">البائع (أنا)</option></select>
+    <label>نوع الإعلان</label><select id="kd"><option value="auction">🔨 مزاد</option><option value="fixed">🏷️ عرض سلعة للبيع (سعر ثابت)</option></select>
+    <div id="boxA"><label>سعر بداية المزاد (ر.س) — هو أقل سعر</label><input id="p" type="number" inputmode="numeric" min="1">
+    <label>مدة المزاد (دقيقة) من ${cfg.min_minutes} إلى ${cfg.max_minutes}</label><input id="m" type="number" inputmode="numeric" value="${cfg.default_minutes}" min="${cfg.min_minutes}" max="${cfg.max_minutes}"></div>
+    <div id="boxF" hidden><label>السعر العادي (ر.س)</label><input id="lp" type="number" inputmode="numeric" min="1">
+      <label>الخصم</label><select id="dt"><option value="">بدون خصم</option><option value="pct">نسبة مئوية %</option><option value="amount">مبلغ مقطوع (ر.س)</option></select>
+       <label>الكمية المتوفرة</label><input id="qt" type="number" inputmode="numeric" min="1" max="1000" value="1"><div class="mut">تنقص تلقائياً مع كل طلب، ويُقفل الإعلان عند نفادها. إن لم يدفع مشترٍ تعود كميته للإعلان.</div>
+      <div id="dvb" hidden><input id="dv" type="number" inputmode="numeric" min="1" placeholder="قيمة الخصم"></div><div id="dpv" class="mut"></div></div>
+    <label>من يشاهد الإعلان؟</label><select id="au"><option value="city">📍 أهل مدينتي فقط (${esc(me.zone.name)})</option><option value="all">🇸🇦 جميع مدن المملكة</option></select>
+    <div id="shb"><label>الشحن</label><select id="sm"><option value="free">🚚 شحن مجاني (على البائع)</option><option value="paid">💰 شحن بمبلغ (على المشتري)</option></select>
+      <div id="shp" hidden><label>مبلغ الشحن (ر.س)</label><input id="sf" type="number" inputmode="numeric" min="1">
+      <label>اسم شركة الشحن</label><input id="cn2" maxlength="40" placeholder="مثال: سمسا"><label>رقم هاتف التواصل مع الشركة</label><input id="cp" type="tel" inputmode="tel" dir="ltr" placeholder="920000000">
+      <label>مدة التوصيل المتوقعة: <b id="sdl">3</b> أيام</label><input id="sd" type="range" min="1" max="5" step="1" value="3" style="width:100%"><div class="row mut" style="justify-content:space-between"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div></div></div>
+    <div id="dgn" class="mut" hidden>💳 المنتج الرقمي لا يحتاج شحناً: تُسلّم الكود أو الاشتراك للمشتري عبر المحادثة داخل الطلب.</div>
     <label>الصور (حتى 5)</label><div class="photos" id="ph"></div><div class="err" id="e"></div>
     <button class="btn gold block" id="pub" style="margin-top:12px">نشر المزاد</button></div>`;
   const paintPh = () => { $('#ph').innerHTML = photos.map((u) => `<div class="pp" style="background-image:url('${u}')"></div>`).join('') + (photos.length < 5 ? '<div class="pp add" id="addph">+</div>' : ''); $('#addph') && ($('#addph').onclick = () => run(async () => { photos.push(await pickImage('public')); paintPh(); })); };
   paintPh();
+  const upd = () => {
+    const fx = $('#kd').value === 'fixed', dg = $('#c').value === 'digital', pd = $('#sm').value === 'paid';
+    $('#boxA').hidden = fx; $('#boxF').hidden = !fx; $('#shb').hidden = dg; $('#dgn').hidden = !dg; $('#shp').hidden = !pd; $('#dvb').hidden = !$('#dt').value;
+    $('#pub').textContent = fx ? 'نشر العرض' : 'نشر المزاد'; $('#sdl').textContent = $('#sd').value;
+    const lp = Number($('#lp').value), dv = Number($('#dv').value), dt = $('#dt').value;
+    const fin = dt === 'pct' ? Math.round(lp * (100 - dv) / 100) : dt === 'amount' ? lp - dv : lp;
+    $('#dpv').innerHTML = fx && lp > 0 && dt && dv > 0 && fin > 0 ? `السعر بعد الخصم: <s>${money(lp)}</s> <b style="color:#d00">${money(fin)}</b>` : '';
+  };
+  ['kd', 'c', 'sm', 'dt', 'dv', 'lp', 'sd'].forEach((k) => { $('#' + k).oninput = upd; $('#' + k).onchange = upd; });
+  upd();
   $('#pub').onclick = () => run(async () => {
-    const r = await api('POST', '/auctions', { title: $('#t').value, description: $('#d').value, category_id: $('#c').value, condition: $('#cn').value, start_price: Number($('#p').value), duration_min: Number($('#m').value), audience: $('#au').value, shipping_by: $('#sh').value, photos });
-    toast('نُشر مزادك'); location.hash = `#/a/${r.id}`;
+    const fx = $('#kd').value === 'fixed';
+    const body = { title: $('#t').value, description: $('#d').value, category_id: $('#c').value, condition: $('#cn').value, kind: $('#kd').value, audience: $('#au').value, photos };
+    if (fx) Object.assign(body, { qty: Number($('#qt').value || 1), list_price: Number($('#lp').value), disc_type: $('#dt').value || undefined, disc_value: $('#dt').value ? Number($('#dv').value) : undefined });
+    else Object.assign(body, { start_price: Number($('#p').value), duration_min: Number($('#m').value) });
+    if ($('#c').value !== 'digital') {
+      body.ship_mode = $('#sm').value;
+      if (body.ship_mode === 'paid') Object.assign(body, { ship_fee: Number($('#sf').value), carrier_name: $('#cn2').value, carrier_phone: $('#cp').value, ship_days: Number($('#sd').value) });
+    }
+    const r = await api('POST', '/auctions', body);
+    toast(fx ? 'نُشر عرضك' : 'نُشر مزادك'); location.hash = `#/a/${r.id}`;
   }, $('#pub'));
 }
 
@@ -323,12 +381,12 @@ async function orderPage(id) {
   const cur = { pending_payment: 1, payment_review: 1, paid: 2, shipped: 3, received: 4, released: 5 }[o.status] ?? 0;
   const steps = ['ثبت المزاد', 'الدفع', 'الشحن', 'الاستلام', 'تحويل المبلغ'];
   let act = '';
-  if (o.me === 'buyer' && o.status === 'pending_payment') act = `<div class="card"><h3>ادفع قيمة المزاد</h3><p>قيمة السلعة ${money(o.price)}${o.credit ? ` − عربونك ${money(o.credit)}` : ''}<br>المطلوب تحويله: <b>${money(o.due)}</b> — المهلة حتى ${when(o.pay_due_at)}</p><pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(o.bank_info || 'بيانات التحويل ستظهر هنا')}</pre>
+  if (o.me === 'buyer' && o.status === 'pending_payment') act = `<div class="card"><h3>ادفع قيمة الطلب</h3><p>${o.qty > 1 ? `${o.qty} × ${money(o.unit_price)}<br>` : ''}قيمة السلعة ${money(o.price)}${o.ship_fee ? ` + الشحن ${money(o.ship_fee)}` : ''}${o.credit ? ` − عربونك ${money(o.credit)}` : ''}<br>المطلوب تحويله: <b>${money(o.due)}</b> — المهلة حتى ${when(o.pay_due_at)}</p><pre class="mut" style="white-space:pre-wrap;font-family:inherit">${esc(o.bank_info || 'بيانات التحويل ستظهر هنا')}</pre>
     <label>رقم الحوالة</label><input id="ref"><div class="photos" id="pp"></div><button class="btn block" id="pay" style="margin-top:10px">تم الدفع — إرسال للمراجعة</button></div>`;
   else if (o.me === 'buyer' && o.status === 'payment_review') act = '<div class="card">⏳ بيانات حوالتك قيد المراجعة من المشرف المالي.</div>';
   else if (o.me === 'seller' && o.status === 'pending_payment') act = '<div class="card">⏳ بانتظار دفع المشتري.</div>';
   else if (o.me === 'seller' && o.status === 'payment_review') act = '<div class="card">⏳ المنصة تراجع دفع المشتري.</div>';
-  else if (o.me === 'seller' && o.status === 'paid') act = `<div class="card"><h3>اشحن السلعة</h3><p class="mut">المبلغ محفوظ لدى المنصة. ${o.shipping_by === 'seller' ? 'الشحن عليك.' : 'الشحن على المشتري: سلّمها لشركة الشحن التي يحددها.'}</p><label>شركة الشحن</label><input id="car"><label>رقم البوليصة</label><input id="wb"><label>موعد الوصول المتوقع</label><input id="eta" placeholder="مثال: بعد يومين"><button class="btn block" id="ship">تأكيد الشحن</button></div>`;
+  else if (o.me === 'seller' && o.status === 'paid') act = `<div class="card"><h3>اشحن السلعة</h3><p class="mut">المبلغ محفوظ لدى المنصة. ${o.shipping_by === 'seller' ? 'الشحن عليك.' : 'الشحن على المشتري: سلّمها لشركة الشحن التي يحددها.'}</p>${o.digital ? '<p>سلّم الكود أو بيانات الاشتراك للمشتري عبر المحادثة أسفل الصفحة، ثم اضغط التأكيد.</p><button class="btn block" id="ship">تم تسليم المنتج الرقمي</button>' : `${o.ship_mode === 'paid' ? `<p class="mut">شركة الشحن المحددة في إعلانك: ${esc(o.carrier_name || '')} ${esc(o.carrier_phone || '')}</p>` : ''}<label>شركة الشحن</label><input id="car" value="${esc(o.carrier_name || '')}"><label>رقم البوليصة</label><input id="wb"><label>موعد الوصول المتوقع</label><input id="eta" placeholder="مثال: بعد يومين" value="${o.ship_days ? 'خلال ' + o.ship_days + ' أيام' : ''}"><button class="btn block" id="ship">تأكيد الشحن</button>`}</div>`;
   else if (o.me === 'buyer' && o.status === 'paid') act = '<div class="card">✅ تم تأكيد دفعك. بانتظار شحن البائع.</div>';
   else if (o.me === 'buyer' && o.status === 'shipped') act = `<div class="card"><h3>استلمت السلعة؟</h3><p class="mut">صوّر السلعة بعد وصولها ثم أغلق الطلب. إن وجدت مشكلة تواصل مع الدعم قبل الإغلاق.</p><div class="photos" id="pp"></div><label>ملاحظة (اختياري)</label><input id="nt"><button class="btn block" id="rcv">تم الاستلام وإغلاق الطلب</button></div>`;
   else if (o.status === 'received') act = `<div class="card">📦 تم الاستلام. ${o.me === 'seller' ? `سيُحوَّل مبلغك (${money(o.payout)}) بعد ${day(o.release_at)}.` : 'سيُحوَّل المبلغ للبائع بعد مدة الحماية.'}</div>`;
@@ -339,7 +397,7 @@ async function orderPage(id) {
     <input id="rc" placeholder="تعليق (اختياري)" maxlength="300"><button class="btn block" id="rsend">إرسال التقييم</button></div>` : o.my_rating ? `<div class="card">⭐ تقييمك: <span style="color:#C9A24B">${starsTxt((o.my_rating.s1 + o.my_rating.s2 + (o.my_rating.s3 || 0)) / (o.my_rating.s3 ? 3 : 2))}</span></div>` : '';
   const chatCard = `<div class="card" id="chatc"><h3>💬 محادثة ${o.me === 'buyer' ? 'مع البائع' : o.me === 'seller' ? 'مع المشتري' : 'الطرفين'}</h3><div id="cm" style="max-height:280px;overflow:auto"></div>
     ${o.me === 'staff' ? '<div class="mut">عرض للقراءة فقط</div>' : '<div class="mut" style="font-size:12px">يُمنع الاتفاق على الدفع أو البيع خارج المنصة.</div><div class="row" style="margin-top:6px"><input id="ct" placeholder="اكتب رسالتك" maxlength="800" style="margin:0"><button class="btn sm" id="cs" style="flex:none">إرسال</button></div>'}</div>`;
-  view.innerHTML = `<a href="#/my" class="mut">← طلباتي</a><div class="card" style="margin-top:8px"><div class="row"><b>${esc(o.title)}</b><span class="pill g" style="flex:none">${ST[o.status]}</span></div>
+  view.innerHTML = `<a href="#/my" class="mut">← طلباتي</a><div class="card" style="margin-top:8px"><div class="row"><b>${esc(o.title)}${o.qty > 1 ? ` × ${o.qty}` : ''}</b><span class="pill g" style="flex:none">${ST[o.status]}</span></div>
     <div class="steps">${steps.map((s, i) => `<div class="${i < cur ? 'done' : i === cur ? 'cur' : ''}">${s}</div>`).join('')}</div>
     <div class="kv"><span>القيمة</span><b>${money(o.price)}</b></div>${o.credit ? `<div class="kv"><span>عربون مخصوم</span><b>− ${money(o.credit)}</b></div><div class="kv"><span>المطلوب من المشتري</span><b>${money(o.due)}</b></div>` : ''}
     ${o.me !== 'buyer' && o.me !== undefined ? `<div class="kv"><span>عمولة المنصة</span><b>${money(o.commission || 0)}</b></div><div class="kv"><span>صافي البائع</span><b>${money(o.payout || 0)}</b></div>` : ''}
@@ -366,7 +424,7 @@ async function orderPage(id) {
   loadChat(); every(loadChat, 5000);
   $('#cs') && ($('#cs').onclick = () => run(async () => { const t = $('#ct').value.trim(); if (!t) return; await api('POST', `/orders/${id}/chat`, { text: t }); $('#ct').value = ''; lastN = -1; await loadChat(); }, $('#cs')));
   $('#pay') && ($('#pay').onclick = () => run(async () => { await api('POST', `/orders/${id}/pay`, { ref: $('#ref').value, photo: ph[0] }); toast('أُرسلت للمراجعة'); orderPage(id); }, $('#pay')));
-  $('#ship') && ($('#ship').onclick = () => run(async () => { await api('POST', `/orders/${id}/ship`, { carrier: $('#car').value, waybill: $('#wb').value, eta: $('#eta').value }); toast('تم تأكيد الشحن'); orderPage(id); }, $('#ship')));
+  $('#ship') && ($('#ship').onclick = () => run(async () => { await api('POST', `/orders/${id}/ship`, (o.digital ? { carrier: 'تسليم رقمي', waybill: 'عبر المحادثة', eta: 'فوري' } : { carrier: $('#car').value, waybill: $('#wb').value, eta: $('#eta').value })); toast('تم تأكيد الشحن'); orderPage(id); }, $('#ship')));
   $('#rcv') && ($('#rcv').onclick = () => run(async () => { await api('POST', `/orders/${id}/receive`, { photo: ph[0], note: $('#nt').value }); toast('تم إغلاق الطلب'); orderPage(id); }, $('#rcv')));
   hydrate();
 }

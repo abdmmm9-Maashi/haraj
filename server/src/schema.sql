@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS bids (
 );
 CREATE INDEX IF NOT EXISTS idx_bids_auc ON bids(auction_id, amount);
 CREATE TABLE IF NOT EXISTS orders (
-  id TEXT PRIMARY KEY, auction_id TEXT NOT NULL UNIQUE, buyer_id TEXT NOT NULL, seller_id TEXT NOT NULL, price INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, auction_id TEXT NOT NULL, buyer_id TEXT NOT NULL, seller_id TEXT NOT NULL, price INTEGER NOT NULL,
   commission INTEGER NOT NULL DEFAULT 0, payout INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'pending_payment', -- pending_payment | payment_review | paid | shipped | received | released | defaulted | cancelled
   pay_due_at BIGINT NOT NULL, pay_ref TEXT, pay_photo TEXT, paid_at BIGINT,

@@ -593,7 +593,7 @@ export async function createApp(cfg) {
     return {
       id: a.id, title: a.title, condition: a.condition, photo: photosOf(a)[0] || null, start_price: a.start_price, price: a.current_price,
       bids_count: a.bids_count, end_at: a.end_at, is_open: open, status: open ? 'open' : a.status === 'open' ? 'closing' : a.status,
-      final_price: a.final_price, scope: a.scope || 'city', zone_name: a.zone_name, category_name: a.category_name,
+      final_price: a.final_price, scope: a.scope || 'city', kind: a.kind || 'auction', list_price: a.list_price || null, disc_type: a.disc_type || null, disc_value: a.disc_value || 0, ship_mode: a.ship_mode || 'legacy', ship_fee: a.ship_fee || 0, qty: a.qty || 1, qty_left: a.qty_left ?? 1, zone_name: a.zone_name, category_name: a.category_name,
     };
   }
   const AUC_SELECT = 'SELECT a.*, z.name AS zone_name, c.name AS category_name FROM auctions a JOIN zones z ON z.id=a.zone_id LEFT JOIN categories c ON c.id=a.category_id';
@@ -639,12 +639,13 @@ export async function createApp(cfg) {
     const bids = await db.all('SELECT b.amount,b.created_at,u.name FROM bids b JOIN users u ON u.id=b.user_id WHERE b.auction_id=? ORDER BY b.amount DESC, b.created_at ASC LIMIT 40', [a.id]);
     const seller = await db.get('SELECT name FROM users WHERE id=?', [a.seller_id]);
     return {
-      ...auctionCard(a), description: a.description, photos: photosOf(a), shipping_by: a.shipping_by, min_increment: a.min_increment, start_at: a.start_at,
+      ...auctionCard(a), description: a.description, photos: photosOf(a), shipping_by: a.shipping_by, ship_days: a.ship_days || null, carrier_name: a.carrier_name || null, min_increment: a.min_increment, start_at: a.start_at,
       seller_name: cleanName(seller?.name), seller_rating: await ratingSummary(a.seller_id, 'seller'), server_now: now(),
       bids: bids.map((b, i) => ({ rank: i + 1, label: cleanName(b.name), amount: b.amount, at: b.created_at })),
     };
   });
 
+  const shipText = (a) => a.ship_mode === 'free' ? 'الشحن مجاني (على البائع)' : a.ship_mode === 'paid' ? `الشحن على المشتري بمبلغ ${a.ship_fee} ر.س${a.carrier_name ? ` عبر ${a.carrier_name}` : ''}${a.ship_days ? ` خلال ${a.ship_days} أيام تقريباً` : ''}` : a.ship_mode === 'none' ? 'منتج رقمي: يُسلَّم عبر الرسائل بلا شحن' : `الشحن ${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'}`;
   async function auctionDetail(a, user) {
     const s = await S();
     const entry = await db.get('SELECT * FROM entries WHERE auction_id=? AND user_id=?', [a.id, user.id]);
@@ -659,15 +660,16 @@ export async function createApp(cfg) {
       const other = await db.get('SELECT name,phone FROM users WHERE id=?', [isSeller ? a.top_bidder_id : a.seller_id]);
       if (other) contact = { role: isSeller ? 'buyer' : 'seller', name: other.name, phone: other.phone };
     }
-    const order = a.status === 'sold' && (isSeller || isTop || isStaff(user)) ? await db.get('SELECT id,status FROM orders WHERE auction_id=?', [a.id]) : null;
+    const order = a.status === 'sold' && (isSeller || isTop || isStaff(user)) ? await db.get('SELECT id,status FROM orders WHERE auction_id=? ORDER BY created_at DESC', [a.id]) : null;
+    const my_orders = a.kind === 'fixed' ? await db.all(`SELECT id,status,qty,price FROM orders WHERE auction_id=? AND ${isSeller ? '1=1' : 'buyer_id=?'} ORDER BY created_at DESC LIMIT 20`, isSeller ? [a.id] : [a.id, user.id]) : [];
     return {
-      ...auctionCard(a), description: a.description, photos: photosOf(a), shipping_by: a.shipping_by, min_increment: a.min_increment, duration_min: a.duration_min,
+      ...auctionCard(a), description: a.description, photos: photosOf(a), shipping_by: a.shipping_by, ship_days: a.ship_days || null, carrier_name: a.carrier_name || null, carrier_phone: a.carrier_phone || null, min_increment: a.min_increment, duration_min: a.duration_min,
       seller_rating: await ratingSummary(a.seller_id, 'seller'),
       start_at: a.start_at, seller_name: seller?.name, is_seller: isSeller, server_now: now(),
       next_min: a.bids_count ? a.current_price + a.min_increment : a.start_price,
       entered: !!entry, bid_deposit: s.bid_deposit, my_deposit: (await db.get("SELECT COALESCE(SUM(amount),0) AS v FROM deposits WHERE auction_id=? AND user_id=? AND status IN ('held','applied')", [a.id, user.id])).v,
       is_top: isTop, has_package: !!(user.package_until && user.package_until > now()), package_fee: s.package_fee, package_days: s.package_days, wallet: user.wallet,
-      is_winner: a.status === 'sold' && isTop, order,
+      is_winner: a.status === 'sold' && isTop, order, my_orders,
       bids: bids.map((b, i) => ({ rank: i + 1, label: b.user_id === user.id ? 'أنت' : (s.show_full_names ? String(b.name || '') : cleanName(b.name)), amount: b.amount, at: b.created_at, mine: b.user_id === user.id })),
       can_bid: open && !isSeller && !!entry,
       can_close: open && isSeller && a.bids_count > 0, can_cancel: open && isSeller && a.bids_count === 0, contact,
@@ -689,9 +691,34 @@ export async function createApp(cfg) {
     if (!fresh.iban) throw new HttpError(400, 'أضف رقم الآيبان في حسابك لاستلام المبلغ');
     if (!fresh.zone_id) throw new HttpError(400, 'فعّل موقعك أولاً ليُعرض المزاد لأهل مدينتك');
     const title = U.str(body.title, 3, 80, 'عنوان السلعة'), description = U.str(body.description, 10, 1500, 'وصف السلعة');
-    const start_price = U.int(body.start_price, 1, 10000000, 'سعر بداية المزاد');
-    const duration = U.int(body.duration_min, s.min_minutes, s.max_minutes, 'مدة المزاد (دقائق)');
-    const shipping_by = body.shipping_by === 'seller' ? 'seller' : 'buyer';
+    const kind = body.kind === 'fixed' ? 'fixed' : 'auction';
+    let start_price, list_price = null, disc_type = null, disc_value = 0, duration;
+    if (kind === 'fixed') {
+      list_price = U.int(body.list_price ?? body.start_price, 1, 10000000, 'سعر السلعة');
+      disc_type = ['pct', 'amount'].includes(body.disc_type) ? body.disc_type : null;
+      if (disc_type) {
+        disc_value = U.int(body.disc_value, 1, disc_type === 'pct' ? 90 : Math.max(1, list_price - 1), disc_type === 'pct' ? 'نسبة الخصم (%)' : 'مبلغ الخصم');
+        start_price = disc_type === 'pct' ? Math.round(list_price * (100 - disc_value) / 100) : list_price - disc_value;
+        if (start_price < 1) throw new HttpError(400, 'الخصم أكبر من السعر');
+      } else start_price = list_price;
+      duration = 0;
+    } else {
+      start_price = U.int(body.start_price, 1, 10000000, 'سعر بداية المزاد');
+      duration = U.int(body.duration_min, s.min_minutes, s.max_minutes, 'مدة المزاد (دقائق)');
+    }
+    const qty = kind === 'fixed' ? U.int(body.qty ?? 1, 1, 1000, 'الكمية المتوفرة') : 1;
+    let ship_mode, ship_fee = 0, carrier_name = null, carrier_phone = null, ship_days = null;
+    if (body.category_id === 'digital') ship_mode = 'none';
+    else if (body.ship_mode === 'free') ship_mode = 'free';
+    else if (body.ship_mode === 'paid') {
+      ship_mode = 'paid';
+      ship_fee = U.int(body.ship_fee, 1, 10000, 'مبلغ الشحن');
+      carrier_name = U.str(body.carrier_name, 2, 40, 'اسم شركة الشحن');
+      carrier_phone = String(body.carrier_phone || '').trim();
+      if (!/^[0-9+\s-]{6,20}$/.test(carrier_phone)) throw new HttpError(400, 'رقم هاتف شركة الشحن غير صحيح');
+      ship_days = U.int(body.ship_days, 1, 5, 'مدة الشحن (أيام)');
+    } else ship_mode = 'legacy';
+    const shipping_by = ship_mode === 'paid' ? 'buyer' : ship_mode === 'legacy' ? (body.shipping_by === 'seller' ? 'seller' : 'buyer') : 'seller';
     const condition = body.condition === 'new' ? 'new' : 'used';
     const cat = body.category_id ? await db.get('SELECT id FROM categories WHERE id=? AND active=1', [String(body.category_id)]) : null;
     if (!cat) throw new HttpError(400, 'اختر التصنيف');
@@ -701,9 +728,9 @@ export async function createApp(cfg) {
     if (open.n >= 20) throw new HttpError(400, 'وصلت للحد الأعلى من المزادات المفتوحة');
     const id = uid(), t = now();
     await db.run(
-      `INSERT INTO auctions (id,seller_id,zone_id,category_id,title,description,condition,photos,start_price,current_price,min_increment,duration_min,start_at,end_at,shipping_by,scope,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [id, user.id, fresh.zone_id, cat.id, title, description, condition, JSON.stringify(photos), start_price, start_price, s.min_increment, duration, t, t + duration * 60e3, shipping_by, body.audience === 'all' ? 'all' : 'city', t]);
+      `INSERT INTO auctions (id,seller_id,zone_id,category_id,title,description,condition,photos,start_price,current_price,min_increment,duration_min,start_at,end_at,shipping_by,scope,created_at,kind,ship_mode,ship_fee,carrier_name,carrier_phone,ship_days,list_price,disc_type,disc_value,qty,qty_left)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [id, user.id, fresh.zone_id, cat.id, title, description, condition, JSON.stringify(photos), start_price, start_price, s.min_increment, duration, t, kind === 'fixed' ? t + 365 * 86400e3 : t + duration * 60e3, shipping_by, body.audience === 'all' ? 'all' : 'city', t, kind, ship_mode, ship_fee, carrier_name, carrier_phone, ship_days, list_price, disc_type, disc_value, qty, qty]);
     await recordDevice(user.id, ip, req.headers['x-device']);
     return { id };
   });
@@ -711,7 +738,7 @@ export async function createApp(cfg) {
   route('POST', '/api/auctions/:id/cancel', true, async ({ user, params }) => {
     const a = await db.get('SELECT * FROM auctions WHERE id=?', [params.id]);
     if (!a || a.seller_id !== user.id) throw new HttpError(404, 'المزاد غير موجود');
-    if (a.status !== 'open' || a.bids_count > 0) throw new HttpError(400, 'لا يمكن إلغاء مزاد عليه مزايدات');
+    if (a.status !== 'open' || (a.kind !== 'fixed' && a.bids_count > 0)) throw new HttpError(400, 'لا يمكن إلغاء مزاد عليه مزايدات');
     await db.run("UPDATE auctions SET status='cancelled' WHERE id=?", [a.id]);
     return { ok: true };
   });
@@ -735,11 +762,12 @@ export async function createApp(cfg) {
     const a = await db.get('SELECT * FROM auctions WHERE id=?', [params.id]);
     if (!a || a.status !== 'open' || a.end_at <= now()) throw new HttpError(400, 'المزاد غير متاح');
     if (!canSee(user, a)) throw new HttpError(403, 'هذا المزاد خارج نطاق موقعك');
+    if (a.kind === 'fixed') throw new HttpError(400, 'هذا عرض بيع مباشر وليس مزاداً، استخدم زر الشراء');
     if (a.seller_id === user.id) throw new HttpError(400, 'لا يمكنك دخول مزادك');
     if ((await verStatus(user.id)).bidder.status !== 'approved') throw new HttpError(403, 'يجب توثيق حسابك للمزايدة أولاً');
     const ex = await db.get('SELECT 1 AS x FROM entries WHERE auction_id=? AND user_id=?', [a.id, user.id]);
     if (ex) return { ok: true, already: true };
-    if (body.accept_shipping !== true) throw new HttpError(400, `يجب الموافقة على أن الشحن ${a.shipping_by === 'seller' ? 'على البائع' : 'على المشتري'} للدخول`);
+    if (body.accept_shipping !== true) throw new HttpError(400, `يجب الموافقة على شروط الشحن للدخول: ${shipText(a)}`);
     const s = await S();
     await db.tx(async (t) => {
       await ensureSub(t, user.id, s);
@@ -782,6 +810,34 @@ export async function createApp(cfg) {
     return auctionDetail(await db.get(`${AUC_SELECT} WHERE a.id=?`, [out.id]), user);
   });
 
+  // شراء مباشر لعرض بيع بسعر ثابت (بدون مزايدة)
+  route('POST', '/api/auctions/:id/buy', true, async ({ user, params, body, ip, req }) => {
+    await assertNotBanned(ip, req.headers['x-device']);
+    if (user.bid_ban_until && user.bid_ban_until > now()) throw new HttpError(403, 'أنت موقوف مؤقتاً بسبب عدم دفع طلب سابق');
+    const a = await db.get('SELECT * FROM auctions WHERE id=?', [params.id]);
+    if (!a || a.kind !== 'fixed' || a.status !== 'open') throw new HttpError(400, 'العرض غير متاح');
+    if (!canSee(user, a)) throw new HttpError(403, 'هذا العرض خارج نطاق موقعك');
+    if (a.seller_id === user.id) throw new HttpError(400, 'لا يمكنك شراء عرضك');
+    if ((await verStatus(user.id)).bidder.status !== 'approved') throw new HttpError(403, 'يجب توثيق حسابك للشراء أولاً');
+    if (body.accept_shipping !== true) throw new HttpError(400, `يجب الموافقة على شروط الشحن: ${shipText(a)}`);
+    const s = await S();
+    const qty = U.int(body.qty ?? 1, 1, Math.max(1, a.qty_left ?? 1), 'الكمية');
+    if ((a.qty_left ?? 1) < qty) throw new HttpError(400, `المتوفر ${a.qty_left} فقط`);
+    const total = a.current_price * qty;
+    const commission = s.commission_on ? Math.round((total * s.commission_pct) / 100) : 0;
+    const ship = a.ship_mode === 'paid' ? a.ship_fee : 0, oid = uid();
+    await db.tx(async (t) => {
+      const r = await t.run("UPDATE auctions SET qty_left=qty_left-?, status=CASE WHEN qty_left-?<=0 THEN 'sold' ELSE 'open' END, final_price=?, top_bidder_id=?, bids_count=bids_count+1 WHERE id=? AND status='open' AND qty_left>=?", [qty, qty, a.current_price, user.id, a.id, qty]);
+      if (!r.changes) throw new HttpError(409, 'نفدت الكمية أو سبقك مشتري آخر');
+      await t.run('INSERT INTO orders (id,auction_id,buyer_id,seller_id,price,credit,commission,payout,pay_due_at,created_at,ship_fee,qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        [oid, a.id, user.id, a.seller_id, total, 0, commission, total - commission + ship, now() + s.pay_hours * 3600e3, now(), ship, qty]);
+    });
+    await recordDevice(user.id, ip, req.headers['x-device']);
+    await msg(a.seller_id, 'تم بيع سلعتك', `«${a.title}»${qty > 1 ? ` × ${qty}` : ''} بمبلغ ${total} ر.س${ship ? ` + شحن ${ship} ر.س` : ''}. بانتظار دفع المشتري.${a.qty_left - qty > 0 ? ` المتبقي: ${a.qty_left - qty}.` : ' نفدت الكمية وأُغلق الإعلان.'}`, `#/o/${oid}`);
+    await msg(user.id, 'تم طلبك', `«${a.title}»${qty > 1 ? ` × ${qty}` : ''}: المطلوب ${total + ship} ر.س. ادفع للمنصة خلال ${s.pay_hours} ساعة.`, `#/o/${oid}`);
+    return { order_id: oid };
+  });
+
   route('POST', '/api/auctions/:id/report', true, async ({ user, params, body }) => {
     const a = await db.get('SELECT id,seller_id FROM auctions WHERE id=?', [params.id]);
     if (!a) throw new HttpError(404, 'المزاد غير موجود');
@@ -808,8 +864,8 @@ export async function createApp(cfg) {
           await t.run("INSERT INTO wallet_tx (id,user_id,amount,kind,auction_id,ref,created_at) VALUES (?,?,?,'bid_refund',?,?,?)", [uid(), a.top_bidder_id, st.credit - credit, a.id, 'فائض العربون', now()]);
         }
         await t.run("UPDATE auctions SET status='sold', final_price=? WHERE id=?", [a.current_price, a.id]);
-        await t.run('INSERT INTO orders (id,auction_id,buyer_id,seller_id,price,credit,commission,payout,pay_due_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-          [oid, a.id, a.top_bidder_id, a.seller_id, a.current_price, credit, commission, a.current_price - commission, now() + s.pay_hours * 3600e3, now()]);
+        await t.run('INSERT INTO orders (id,auction_id,buyer_id,seller_id,price,credit,commission,payout,pay_due_at,created_at,ship_fee) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+          [oid, a.id, a.top_bidder_id, a.seller_id, a.current_price, credit, commission, a.current_price - commission + (a.ship_mode === 'paid' ? a.ship_fee : 0), now() + s.pay_hours * 3600e3, now(), a.ship_mode === 'paid' ? a.ship_fee : 0]);
         return { a, oid, credit, refunded: st.refunded };
       });
       if (!res) continue;
@@ -824,6 +880,7 @@ export async function createApp(cfg) {
     for (const o of late) {
       const r = await db.run("UPDATE orders SET status='defaulted' WHERE id=? AND status='pending_payment'", [o.id]);
       if (!r.changes) continue;
+      await db.run("UPDATE auctions SET qty_left=qty_left+?, status='open' WHERE id=? AND kind='fixed' AND status IN ('open','sold')", [o.qty || 1, o.auction_id]); // تعود الكمية للإعلان
       await db.run('UPDATE users SET violations=violations+1 WHERE id=?', [o.buyer_id]);
       const ss = s || (await S());
       if (ss.default_suspend_days > 0) await db.run('UPDATE users SET bid_ban_until=? WHERE id=?', [now() + ss.default_suspend_days * 86400e3, o.buyer_id]);
@@ -896,13 +953,13 @@ export async function createApp(cfg) {
     return { ok: true };
   });
   async function orderView(o, user) {
-    const a = await db.get('SELECT title,photos,shipping_by,zone_id FROM auctions WHERE id=?', [o.auction_id]);
+    const a = await db.get('SELECT title,photos,shipping_by,zone_id,ship_mode,ship_fee,carrier_name,carrier_phone,ship_days,category_id,kind FROM auctions WHERE id=?', [o.auction_id]);
     const buyer = (await db.get('SELECT name,phone FROM users WHERE id=?', [o.buyer_id])) || { name: 'حساب محذوف', phone: '' };
     const seller = (await db.get('SELECT name,phone,iban FROM users WHERE id=?', [o.seller_id])) || { name: 'حساب محذوف', phone: '', iban: '' };
     const mine = user.id === o.buyer_id ? 'buyer' : user.id === o.seller_id ? 'seller' : 'staff';
     const s = await S();
     return {
-      id: o.id, auction_id: o.auction_id, title: a.title, photo: photosOf(a)[0] || null, shipping_by: a.shipping_by, price: o.price, forfeit_to: o.forfeit_to || null, credit: o.credit || 0, due: o.price - (o.credit || 0), status: o.status,
+      id: o.id, auction_id: o.auction_id, title: a.title, photo: photosOf(a)[0] || null, shipping_by: a.shipping_by, price: o.price, forfeit_to: o.forfeit_to || null, credit: o.credit || 0, ship_fee: o.ship_fee || 0, qty: o.qty || 1, unit_price: Math.round(o.price / (o.qty || 1)), ship_mode: a.ship_mode, carrier_name: a.carrier_name, carrier_phone: a.carrier_phone, ship_days: a.ship_days, kind: a.kind, digital: a.category_id === 'digital', due: o.price - (o.credit || 0) + (o.ship_fee || 0), status: o.status,
       stage: STAGES.indexOf(o.status), me: mine, pay_due_at: o.pay_due_at, pay_ref: o.pay_ref, pay_photo: o.pay_photo, paid_at: o.paid_at,
       carrier: o.carrier, waybill: o.waybill, eta: o.eta, shipped_at: o.shipped_at, received_at: o.received_at, receive_photo: o.receive_photo,
       release_at: o.release_at, released_at: o.released_at, payout_ref: o.payout_ref, commission: mine !== 'buyer' ? o.commission : undefined,
@@ -1041,7 +1098,7 @@ export async function createApp(cfg) {
       const r = await t.run("UPDATE orders SET status='paid', paid_at=? WHERE id=? AND status='payment_review'", [now(), o.id]);
       if (!r.changes) throw new HttpError(409, 'تمت معالجة الطلب');
       await t.run('INSERT INTO invoices (id,no,order_id,kind,user_id,amount,commission,vat,net,title,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        [uid(), await nextInvoiceNo(), o.id, 'buy', o.buyer_id, o.price, 0, 0, o.price, `شراء: ${a.title}${o.credit ? ` (منه عربون مخصوم ${o.credit} ر.س)` : ''}`, now()]);
+        [uid(), await nextInvoiceNo(), o.id, 'buy', o.buyer_id, o.price + (o.ship_fee || 0), 0, 0, o.price + (o.ship_fee || 0), `شراء: ${a.title}${o.ship_fee ? ` (شامل شحن ${o.ship_fee} ر.س)` : ''}${o.credit ? ` (منه عربون مخصوم ${o.credit} ر.س)` : ''}`, now()]);
       await t.run('INSERT INTO invoices (id,no,order_id,kind,user_id,amount,commission,vat,net,title,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         [uid(), await nextInvoiceNo(), o.id, 'sell', o.seller_id, o.price, o.commission, vat, o.payout, `بيع: ${a.title}`, now()]);
     });
@@ -1321,7 +1378,7 @@ export async function createApp(cfg) {
   async function botTick() {
     if (!(await botsOn())) return;
     const s = await S(), fast = !!cfg.botFast;
-    const open = await db.all("SELECT * FROM auctions WHERE status='open' AND end_at>?", [now() + (fast ? 0 : 8000)]);
+    const open = await db.all("SELECT * FROM auctions WHERE status='open' AND kind='auction' AND end_at>?", [now() + (fast ? 0 : 8000)]);
     for (const a of open) {
       const seller = await db.get('SELECT is_bot FROM users WHERE id=?', [a.seller_id]);
       if (seller?.is_bot) continue;

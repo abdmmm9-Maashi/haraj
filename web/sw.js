@@ -1,5 +1,5 @@
 // Service worker: يخزّن هيكل التطبيق فقط. لا يخزّن /api أبداً (بيانات حيّة وخاصة).
-const CACHE = 'haraj-shell-v18';
+const CACHE = 'haraj-shell-v20';
 const SHELL = ['/', '/styles.css', '/app.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
