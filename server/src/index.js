@@ -21,7 +21,7 @@ const cfg = {
   secret: env.APP_SECRET || crypto.randomBytes(32).toString('hex'),
   adminPhone: env.ADMIN_PHONE ? normPhone(env.ADMIN_PHONE) : null,
   smsProvider: env.SMS_PROVIDER || 'console', smsWebhookUrl: env.SMS_WEBHOOK_URL || '', smsWebhookToken: env.SMS_WEBHOOK_TOKEN || '',
-  authenticaKey: env.AUTHENTICA_API_KEY || '', authenticaTemplate: env.AUTHENTICA_TEMPLATE_ID || '',
+  moderationKey: env.ANTHROPIC_API_KEY || '', moderationModel: env.MODERATION_MODEL || '', authenticaKey: env.AUTHENTICA_API_KEY || '', authenticaTemplate: env.AUTHENTICA_TEMPLATE_ID || '',
   moyasarSecret: env.MOYASAR_SECRET_KEY || '', moyasarPublishable: env.MOYASAR_PUBLISHABLE_KEY || '',
   moyasarJs: env.MOYASAR_JS || 'https://cdn.moyasar.com/mpf/1.14.0/moyasar.js', moyasarCss: env.MOYASAR_CSS || 'https://cdn.moyasar.com/mpf/1.14.0/moyasar.css',
   payMode: env.PAY_MODE || (env.MOYASAR_SECRET_KEY && env.MOYASAR_PUBLISHABLE_KEY ? 'moyasar' : prod ? 'manual' : 'sim'),

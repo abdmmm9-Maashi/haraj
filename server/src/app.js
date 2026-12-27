@@ -19,7 +19,7 @@ const MIME = {
 const DEFAULTS = {
   package_fee: [30, 0, 50000], package_days: [30, 1, 365], bid_deposit: [20, 0, 5000], default_suspend_days: [3, 0, 365],
   min_minutes: [5, 1, 1440], max_minutes: [120, 1, 10080], default_minutes: [10, 1, 10080], min_increment: [5, 1, 100000],
-  pay_hours: [24, 1, 720], hold_days: [7, 0, 60], voucher_auto_activate: [1, 0, 1], commission_on: [1, 0, 1], commission_pct: [0, 0, 50], vat_on: [1, 0, 1], vat_pct: [15, 0, 30], violations_ban: [3, 1, 50],
+  pay_hours: [24, 1, 720], hold_days: [7, 0, 60], voucher_auto_activate: [1, 0, 1], image_check: [1, 0, 1], commission_on: [1, 0, 1], commission_pct: [0, 0, 50], vat_on: [1, 0, 1], vat_pct: [15, 0, 30], violations_ban: [3, 1, 50],
   bots_count: [10, 1, 50], show_full_names: [1, 0, 1], reveal_at_close: [1, 0, 1], pay_stcpay: [0, 0, 1],
 };
 const TEXT_SETTINGS = ['bank_info', 'stcpay_info', 'invoice_name', 'invoice_vat_no', 'invoice_address'];
@@ -258,6 +258,25 @@ export async function createApp(cfg) {
   });
 
   // --- رفع الملفات: تُحفظ في قاعدة البيانات ---
+  // فحص الصور المنشورة في الإعلانات (محتوى إباحي/عنيف...) عبر نموذج Claude. صور الهوية والإيصالات (private) لا تُرسل لأي جهة خارجية.
+  async function moderateImage(buf, ext) {
+    if (!cfg.moderationKey || !(await S()).image_check) return { skipped: true };
+    try {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', signal: AbortSignal.timeout(20000),
+        headers: { 'content-type': 'application/json', 'x-api-key': cfg.moderationKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: cfg.moderationModel || 'claude-haiku-5-5', max_tokens: 120, messages: [{ role: 'user', content: [
+          { type: 'image', source: { type: 'base64', media_type: ext === 'jpg' ? 'image/jpeg' : `image/${ext}`, data: buf.toString('base64') } },
+          { type: 'text', text: 'You moderate product photos for a Saudi online marketplace. Mark the image UNSAFE if it contains nudity, sexual or pornographic content, revealing/lewd imagery, graphic violence or gore, or items clearly prohibited for sale (illegal drugs, weapons being sold, alcohol, pork products). Normal product photos are safe. Reply with ONLY a JSON object: {"safe": true|false, "reason": "<short english category>"}' }] }] }),
+      });
+      if (!r.ok) { console.error('[moderation] HTTP', r.status); return { error: true }; }
+      const j = await r.json();
+      const m = String(j?.content?.[0]?.text || '').match(/\{[\s\S]*\}/);
+      const v = m ? JSON.parse(m[0]) : null;
+      if (!v || typeof v.safe !== 'boolean') return { error: true };
+      return { safe: v.safe, reason: String(v.reason || '').slice(0, 60) };
+    } catch (e) { console.error('[moderation] ', e.message); return { error: true }; } // عند تعطل الخدمة لا نمنع البائعين
+  }
   route('POST', '/api/uploads', true, async ({ user, body }) => {
     const buf = Buffer.from(String(body.data || ''), 'base64');
     if (buf.length < 100 || buf.length > 8 * 1024 * 1024) throw new HttpError(400, 'حجم الصورة كبير جداً (الحد 8MB)');
@@ -267,6 +286,14 @@ export async function createApp(cfg) {
     else if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') ext = 'webp';
     if (!ext) throw new HttpError(400, 'يُسمح بصور JPG/PNG/WEBP فقط');
     const kind = body.kind === 'private' ? 'private' : 'public';
+    if (kind === 'public') {
+      const mod = await moderateImage(buf, ext);
+      if (mod.safe === false) {
+        console.warn(`[moderation] رُفضت صورة من ${user.id}: ${mod.reason}`);
+        await db.run("INSERT INTO tickets (id,user_id,kind,text,created_at) VALUES (?,?,'report',?,?)", [uid(), user.id, `🤖 رُفضت صورة تلقائياً (${mod.reason}) عند محاولة نشر إعلان.`, now()]);
+        throw new HttpError(400, 'الصورة مخالفة لشروط المنصة (محتوى غير لائق أو ممنوع). ارفع صورة أخرى.');
+      }
+    }
     const name = `${user.id}_${uid()}.${ext}`;
     await db.run('INSERT INTO files (name,kind,owner_id,data,created_at) VALUES (?,?,?,?,?)', [name, kind, user.id, buf.toString('base64'), now()]);
     return { url: kind === 'private' ? `/api/files/${name}` : `/uploads/public/${name}` };
@@ -1254,6 +1281,24 @@ export async function createApp(cfg) {
     if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
     return { items: await db.all('SELECT * FROM bans ORDER BY created_at DESC LIMIT 100') };
   });
+  // إدارة الإعلانات (مزادات وعروض): بحث وإيقاف وإعادة تفعيل
+  route('GET', '/api/staff/auctions', ['support'], async ({ query }) => {
+    const q = String(query.q || '').trim().slice(0, 40), st = String(query.status || '').trim();
+    const w = [], p = [];
+    if (q) { w.push('(a.title LIKE ? OR u.name LIKE ? OR u.phone LIKE ?)'); p.push(`%${q}%`, `%${q}%`, `%${q.replace(/^0/, '')}%`); }
+    if (['open', 'sold', 'removed', 'cancelled', 'no_sale'].includes(st)) { w.push('a.status=?'); p.push(st); }
+    const rows = await db.all(`SELECT a.id,a.seller_id,a.title,a.kind,a.status,a.current_price,a.final_price,a.qty,a.qty_left,a.end_at,a.bids_count,a.created_at,z.name AS zone_name,u.name AS seller_name,u.phone AS seller_phone FROM auctions a JOIN zones z ON z.id=a.zone_id JOIN users u ON u.id=a.seller_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY a.created_at DESC LIMIT 100`, p);
+    return { items: rows.map((r) => ({ ...r, is_open: r.status === 'open' && (r.kind === 'fixed' || r.end_at > now()) })) };
+  });
+  route('POST', '/api/staff/auctions/:id/restore', ['support'], async ({ params }) => {
+    const a = await db.get('SELECT * FROM auctions WHERE id=?', [params.id]);
+    if (!a || a.status !== 'removed') throw new HttpError(400, 'الإعلان غير موقوف');
+    if (a.kind === 'auction' && (a.end_at <= now() || a.bids_count > 0)) throw new HttpError(400, 'لا يمكن إعادة مزاد انتهى وقته أو عليه مزايدات');
+    if (a.kind === 'fixed' && (a.qty_left ?? 1) <= 0) throw new HttpError(400, 'نفدت كمية هذا العرض');
+    await db.run("UPDATE auctions SET status='open' WHERE id=?", [a.id]);
+    await msg(a.seller_id, 'أُعيد تفعيل إعلانك', `«${a.title}» عاد منشوراً.`, `#/a/${a.id}`);
+    return { ok: true };
+  });
   route('POST', '/api/admin/auctions/:id/remove', ['support'], async ({ params, body }) => {
     const a = await db.get('SELECT * FROM auctions WHERE id=?', [params.id]);
     if (!a || a.status !== 'open') throw new HttpError(400, 'المزاد غير مفتوح');
@@ -1293,6 +1338,10 @@ export async function createApp(cfg) {
     }
     out.low = out.balance !== null && out.alert_below > 0 && out.balance < out.alert_below;
     return out;
+  });
+  route('GET', '/api/admin/moderation', true, async ({ user }) => {
+    if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');
+    return { key_set: !!cfg.moderationKey, on: !!(await S()).image_check, provider: 'Anthropic Claude', model: cfg.moderationModel || 'claude-haiku-5-5' };
   });
   route('POST', '/api/admin/sms', true, async ({ user, body }) => {
     if (user.role !== 'admin') throw new HttpError(403, 'للمشرف العام فقط');

@@ -571,6 +571,7 @@ async function staffHome() {
   const o = await api('GET', '/admin/overview'); const r = me.role;
   const tile = (href, ic, label, n) => `<a class="card" href="${href}" style="display:block;text-align:center;margin:0"><div style="font-size:28px">${ic}</div><b>${label}</b>${n ? `<div><span class="pill r">${n}</span></div>` : ''}</a>`;
   const t = [];
+  if (r === 'admin' || r === 'support') t.push(tile('#/s/auctions', '🏷️', 'الإعلانات (مزادات وعروض)'));
   if (r === 'admin' || r === 'support') t.push(tile('#/s/verif', '🪪', 'طلبات التوثيق', o.pending_verifications), tile('#/s/tickets', '💬', 'الدعم والبلاغات', o.open_tickets), tile('#/s/users', '👥', 'المستخدمون والحظر'), tile('#/s/contracts', '📄', 'عقود العملاء'));
   if (r === 'admin' || r === 'finance') t.push(tile('#/s/topups', '💳', 'شحن المحافظ', o.pending_topups), tile('#/s/pay', '🧾', 'مراجعة الدفع', o.payments_review), tile('#/s/out', '💸', 'تحويل للبائعين', o.to_release), tile('#/s/report', '📊', 'التقارير المالية'), tile('#/s/cards', '🎟️', 'بطاقات الشحن'));
   if (r === 'finance') t.push(tile('#/s/tickets', '📦', 'إيصالات الاستلام', o.open_tickets));
@@ -609,6 +610,20 @@ async function sOut() {
     ${o.can_release ? `<button class="btn sm block" data-rel="${o.id}" style="margin-top:8px">تم التحويل — أدخل رقم العملية</button>` : '<div class="pill" style="margin-top:8px">لم يحن موعد التحويل</div>'}</div>`)}`;
   document.querySelectorAll('[data-rel]').forEach((b) => (b.onclick = () => { const r = prompt('رقم عملية التحويل البنكي'); if (r) run(async () => { await api('POST', `/finance/orders/${b.dataset.rel}/release`, { ref: r }); toast('أُبلغ البائع'); sOut(); }); }));
   hydrate();
+}
+let sAucQ = '', sAucSt = '';
+async function sAuctions() {
+  const d = await api('GET', `/staff/auctions?q=${encodeURIComponent(sAucQ)}&status=${sAucSt}`);
+  const SS = { open: 'منشور', sold: 'مباع', removed: 'موقوف', cancelled: 'ألغاه البائع', no_sale: 'بلا بيع' };
+  view.innerHTML = `${back}<h2 style="margin:8px 0">🏷️ الإعلانات</h2><div class="card"><input id="aq" placeholder="ابحث بالعنوان أو اسم/جوال البائع" value="${esc(sAucQ)}"><select id="as" style="margin-top:6px"><option value="">كل الحالات</option>${Object.entries(SS).map(([k, v]) => `<option value="${k}" ${k === sAucSt ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn block" id="ago" style="margin-top:6px">بحث</button></div>
+    ${lst(d.items, (a) => `<div class="card"><div class="row"><b>${esc(a.title)}</b><span class="pill ${a.status === 'open' ? 'g' : ''}" style="flex:none">${SS[a.status] || a.status}</span></div>
+      <div class="mut">${a.kind === 'fixed' ? '🏷️ عرض بيع' : '🔨 مزاد'} · ${money(a.final_price || a.current_price)}${a.kind === 'fixed' && a.qty > 1 ? ` · المتوفر ${a.qty_left}/${a.qty}` : ''} · ${esc(a.zone_name)}</div>
+      <div class="mut">البائع: ${esc(a.seller_name)} ${esc(a.seller_phone)}</div>
+      <div class="row" style="margin-top:6px"><a class="btn line sm" href="#/a/${a.id}">فتح</a>${a.status === 'open' ? `<button class="btn red sm" data-stop="${a.id}">إيقاف / إزالة</button>` : ''}${a.status === 'removed' ? `<button class="btn sm" data-res="${a.id}">إعادة تفعيل</button>` : ''}<button class="btn red sm" data-sban="${a.seller_id}">⛔ حظر البائع</button></div></div>`, 'لا توجد إعلانات')}`;
+  $('#ago').onclick = () => { sAucQ = $('#aq').value; sAucSt = $('#as').value; sAuctions(); };
+  document.querySelectorAll('[data-stop]').forEach((b) => (b.onclick = () => { const r = prompt('سبب الإيقاف (يصل للبائع)'); if (r) run(async () => { await api('POST', `/admin/auctions/${b.dataset.stop}/remove`, { reason: r }); toast('أُوقف الإعلان'); sAuctions(); }, b); }));
+  document.querySelectorAll('[data-sban]').forEach((b) => (b.onclick = () => { const r = prompt('سبب حظر البائع (يُحظر حسابه وجهازه وعنوان الإنترنت وتُزال إعلاناته المفتوحة)'); if (r) run(async () => { await api('POST', `/admin/users/${b.dataset.sban}/ban`, { reason: r }); toast('تم حظر البائع وإزالة إعلاناته'); sAuctions(); }, b); }));
+  document.querySelectorAll('[data-res]').forEach((b) => (b.onclick = () => run(async () => { await api('POST', `/staff/auctions/${b.dataset.res}/restore`); toast('أُعيد تفعيله'); sAuctions(); }, b)));
 }
 async function sTickets() {
   const d = await api('GET', '/staff/tickets');
@@ -660,7 +675,7 @@ async function sReport(p = 'day') {
   document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => sReport(b.dataset.p)));
 }
 async function sSettings() {
-  const d = await api('GET', '/admin/settings'); const s = d.settings; const sms = await api('GET', '/admin/sms').catch(() => null);
+  const d = await api('GET', '/admin/settings'); const s = d.settings; const sms = await api('GET', '/admin/sms').catch(() => null); const mod = await api('GET', '/admin/moderation').catch(() => null);
   const F = [['package_fee', 'اشتراك خدمة المزاد (ر.س) — غير مستردّ'], ['package_days', 'مدة الاشتراك (أيام)'], ['bid_deposit', 'عربون كل مزايدة (ر.س) — يعود للخاسر ويُخصم من سعر الفائز'], ['default_suspend_days', 'إيقاف من فاز ولم يدفع عن المزايدة (أيام) — وعربونه يُصادَر'], ['min_minutes', 'أقل مدة مزاد (دقيقة)'], ['max_minutes', 'أطول مدة مزاد (دقيقة)'], ['default_minutes', 'المدة الافتراضية (دقيقة)'], ['min_increment', 'أقل زيادة بين المزايدات (ر.س)'], ['pay_hours', 'مهلة الدفع بعد ثبوت المزاد (ساعة)'], ['hold_days', 'مدة احتجاز المبلغ بعد الاستلام (أيام عمل)'], ['show_full_names', 'إظهار الأسماء الكاملة للمزايدين (1=نعم، 0=حرف واحد)'], ['reveal_at_close', 'إظهار بيانات المشتري/البائع بعد إغلاق المزاد (1=نعم، 0=بعد الدفع فقط)'], ['pay_stcpay', 'تفعيل STC Pay في الدفع الإلكتروني (1=نعم — بعد تفعيله في مُيسر)'], ['voucher_auto_activate', 'تفعيل بطاقة الشحن تلقائياً لحظة شحنها (1=نعم، 0=تحتاج تفعيلاً يدوياً قبل البيع)'], ['violations_ban', 'مخالفات عدم الدفع قبل الإيقاف']];
   const smsCard = !sms ? '' : `<div class="card"><h3>📨 رسائل التحقق (OTP)</h3>
       ${sms.low ? `<div style="background:#fee2e2;color:#991b1b;border-radius:10px;padding:10px;margin:8px 0;font-weight:700">⚠️ رصيد الرسائل (${esc(String(sms.balance))}) أقل من ${esc(String(sms.alert_below))}. اشحنه من portal.authentica.sa قبل أن يتعذر دخول المستخدمين.</div>` : ''}
@@ -670,7 +685,13 @@ async function sSettings() {
       ${sms.provider === 'authentica' ? `<div class="kv"><span>الرصيد المتبقي</span><b style="font-size:20px">${sms.balance !== null ? esc(String(sms.balance)) : '—'}</b></div>${sms.error ? `<p class="mut" style="color:#b91c1c">${esc(sms.error)}</p>` : ''}
       <label>نبّهني عندما ينزل الرصيد عن (0 = إيقاف)</label><input id="sab" type="number" inputmode="numeric" value="${sms.alert_below}"><button class="btn sm" id="sabs" style="margin-top:6px">حفظ حد التنبيه</button>` : ''}
       <p class="mut">اسم المستخدم والمفتاح ورقم القالب تُحفظ في Render ← Environment ولا تُكتب هنا حفاظاً على أمانها.</p></div>`;
-  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2>${smsCard}<div class="card"><h3>💼 العمولة والضريبة</h3>
+  const modCard = !mod ? '' : `<div class="card"><h3>🛡️ فحص صور الإعلانات</h3>
+      <div class="kv"><span>المزوّد</span><b>${esc(mod.provider)}</b></div>
+      <div class="kv"><span>مفتاح الربط</span><b>${mod.key_set ? 'مضبوط ✓' : 'غير مضبوط ✗'}</b></div>
+      <label>الفحص التلقائي</label><select data-k="image_check"><option value="1" ${mod.on ? 'selected' : ''}>مفعّل</option><option value="0" ${mod.on ? '' : 'selected'}>موقوف</option></select>
+      <p class="mut">${mod.key_set ? 'تُفحص صور الإعلانات عند الرفع، وتُرفض الصور الإباحية والعنيفة والممنوعة ويصلك بلاغ في «الدعم والبلاغات». صور الهوية والإيصالات لا تُرسل لأي جهة.' : 'لتفعيل الفحص أضف ANTHROPIC_API_KEY في Render ← Environment ثم أعد النشر.'}</p>
+      <p class="mut">اضغط «حفظ» في أسفل الصفحة بعد تغيير الخيار.</p></div>`;
+  view.innerHTML = `${back}<h2 style="margin:8px 0">الإعدادات</h2>${smsCard}${modCard}<div class="card"><h3>💼 العمولة والضريبة</h3>
     <label>عمولة المنصة على البيع</label><select data-k="commission_on"><option value="1" ${s.commission_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.commission_on ? '' : 'selected'}>مغلقة (بلا عمولة)</option></select>
     <label>نسبة العمولة (%)</label><input data-k="commission_pct" type="number" step="any" min="0" max="50" value="${s.commission_pct}">
     <label>ضريبة القيمة المضافة على رسوم المنصة</label><select data-k="vat_on"><option value="1" ${s.vat_on ? 'selected' : ''}>مفعّلة</option><option value="0" ${s.vat_on ? '' : 'selected'}>مغلقة (بلا ضريبة)</option></select>
@@ -853,6 +874,7 @@ async function render() {
     else if (pathname === '/s/pay') await sPay();
     else if (pathname === '/s/out') await sOut();
     else if (pathname === '/s/tickets') await sTickets();
+    else if (pathname === '/s/auctions') await sAuctions();
     else if (pathname === '/s/users') await sUsers();
     else if (pathname === '/s/contracts') await sContracts();
     else if (pathname === '/s/report') await sReport();

@@ -659,3 +659,46 @@ test('الكمية المتوفرة: تنقص مع الشراء وتُقفل ع�
   const d2 = await ok('GET', '/api/auctions/' + f.id, null, b1.token);
   assert.equal(d2.qty_left, 3); assert.equal(d2.status, 'open');
 });
+
+test('الإدارة: بحث وإيقاف وإعادة تفعيل الإعلانات', async () => {
+  const ph = [await upload(seller, 'public')];
+  const f = await ok('POST', '/api/auctions', { title: 'عرض للإيقاف الإداري', description: 'وصف تجريبي للإعلان هنا', category_id: 'electronics', condition: 'new', photos: ph, kind: 'fixed', list_price: 70, ship_mode: 'free' }, seller.token);
+  assert.equal((await call('GET', '/api/staff/auctions', null, b1.token)).http, 403);
+  const l = await ok('GET', '/api/staff/auctions?q=' + encodeURIComponent('للإيقاف الإداري'), null, support.token);
+  assert.equal(l.items.length, 1); assert.equal(l.items[0].status, 'open');
+  await ok('POST', `/api/admin/auctions/${f.id}/remove`, { reason: 'مخالف للشروط' }, support.token);
+  assert.equal((await ok('GET', '/api/staff/auctions?status=removed&q=' + encodeURIComponent('للإيقاف الإداري'), null, support.token)).items.length, 1);
+  assert.ok(!(await ok('GET', '/api/auctions?scope=home', null, b1.token)).items.some((x) => x.id === f.id), 'لا يظهر للمستخدمين');
+  await ok('POST', `/api/staff/auctions/${f.id}/restore`, {}, support.token);
+  assert.ok((await ok('GET', '/api/auctions?scope=home', null, b1.token)).items.some((x) => x.id === f.id));
+});
+
+test('فحص الصور: يرفض المخالف، ولا يرسل الصور الخاصة، ويتجاوز عند تعطل الخدمة', async () => {
+  const realFetch = globalThis.fetch; const sent = []; let mode = 'unsafe';
+  const { createApp: mk } = await import('../src/app.js');
+  const a2 = await mk({ webDir: '/x', sqlitePath: ':memory:', secret: 's', adminPhone: '+966500000008', fixedOtp: '123456', log: false, sweepMs: 3600e3, apiLimitPerMin: 1e6, otpIpLimit: 1e6, moderationKey: 'K' });
+  await new Promise((r) => a2.server.listen(0, r));
+  const b2 = `http://127.0.0.1:${a2.server.address().port}`;
+  globalThis.fetch = async (u, o) => {
+    if (String(u).includes('api.anthropic.com')) {
+      sent.push(JSON.parse(o.body));
+      if (mode === 'down') return { ok: false, status: 529 };
+      return { ok: true, status: 200, json: async () => ({ content: [{ text: mode === 'unsafe' ? '{"safe": false, "reason": "nudity"}' : '{"safe": true, "reason": "ok"}' }] }) };
+    }
+    return realFetch(u, o);
+  };
+  const post = (url, body, tok) => realFetch(b2 + url, { method: 'POST', headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  try {
+    await post('/api/auth/otp', { phone: '0500000008', accept_terms: true });
+    const tok = (await post('/api/auth/verify', { phone: '0500000008', code: '123456', name: 'مدير' })).token;
+    assert.equal((await post('/api/uploads', { data: JPG, kind: 'public' }, tok)).status, 400, 'صورة مخالفة تُرفض');
+    assert.equal(sent.length, 1);
+    const before = sent.length;
+    assert.equal((await post('/api/uploads', { data: JPG, kind: 'private' }, tok)).status, 200);
+    assert.equal(sent.length, before, 'الصور الخاصة (هوية/إيصال) لا تُرسل لأي جهة');
+    mode = 'safe'; assert.equal((await post('/api/uploads', { data: JPG, kind: 'public' }, tok)).status, 200);
+    mode = 'down'; assert.equal((await post('/api/uploads', { data: JPG, kind: 'public' }, tok)).status, 200, 'تعطل الخدمة لا يمنع النشر');
+    const st = await realFetch(b2 + '/api/admin/moderation', { headers: { authorization: `Bearer ${tok}` } }).then((r) => r.json());
+    assert.equal(st.key_set, true); assert.equal(st.on, true); assert.ok(!JSON.stringify(st).includes('"K"'));
+  } finally { globalThis.fetch = realFetch; await a2.close(); }
+});
